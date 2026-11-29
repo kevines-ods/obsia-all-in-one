@@ -1,0 +1,39 @@
+# OBSIA All In One
+
+**Français** | [English](README.md)
+
+Clone, then one command. Nothing else is required to install: Python 3 and
+git are all you need — no package manager, no service, nothing to keep
+running.
+
+## Install
+
+**Linux / macOS**
+
+```bash
+git clone https://github.com/kevines-ods/obsia-all-in-one.git
+cd obsia-all-in-one
+python3 amorcer.py
+```
+
+**Windows**
+
+```powershell
+git clone https://github.com/kevines-ods/obsia-all-in-one.git
+cd obsia-all-in-one
+py -3 amorcer.py
+```
+
+## What you get
+
+A one-off form, for a single user, on localhost. You fill it in, you install,
+and it is done — the form is meant to be thrown away after use.
+
+On Windows, the subagents are refused: the installation completes without
+them.
+
+## How to trust this
+
+This repository is published on GitHub, over TLS. Before running anything,
+check the commit you cloned against the public history, and read the code:
+it is short on purpose.

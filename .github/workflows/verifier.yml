@@ -1,0 +1,55 @@
+name: Vérifier le squelette
+
+# T1.1 : le dépôt n'est encore qu'un squelette. Ce workflow ne vérifie que
+# ce qui doit être vrai dès maintenant : les fichiers existent, amorcer.py
+# se compile et se lance proprement, les README portent les commandes
+# figées, et aucun secret n'est versionné.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Les fichiers du squelette existent
+        run: |
+          test -f LICENSE
+          test -f README.md
+          test -f README.fr.md
+          test -f amorcer.py
+          test -f amorcer.cmd
+          test -f .gitignore
+
+      - name: amorcer.py se compile
+        run: python3 -m py_compile amorcer.py
+
+      - name: amorcer.py se lance proprement
+        run: python3 amorcer.py
+
+      - name: Les README portent les commandes figées
+        run: |
+          grep -q "python3 amorcer.py" README.md
+          grep -q "py -3 amorcer.py" README.md
+          grep -q "python3 amorcer.py" README.fr.md
+          grep -q "py -3 amorcer.py" README.fr.md
+
+      - name: Aucun secret versionné
+        run: |
+          if [ -f .sops.yaml ] || [ -f age.key ] || [ -f sops-age.key ] || \
+             [ -f .env ] || [ -d secrets ]; then
+            echo "Un fichier à forme de secret est versionné — à retirer."
+            exit 1
+          fi

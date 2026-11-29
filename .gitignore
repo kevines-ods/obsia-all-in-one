@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Environnement virtuel
+.venv/
+venv/
+
+# Secrets — jamais versionnés (sops + age, hors dépôt)
+.sops.yaml
+age.key
+sops-age.key
+.env
+secrets/
