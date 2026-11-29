@@ -2,12 +2,13 @@
 """amorcer — point d'entrée de l'installation guidée.
 
 Squelette du dépôt : aucune logique pour l'instant. Les commandes figées
-sont `python3 amorcer.py` (Linux/macOS) et `py -3 amorcer.py` (Windows).
+sont `python3 amorcer.py` (Linux) et `py -3 amorcer.py` (Windows).
 """
 
 
 def main() -> int:
-    """Rien à faire pour l'instant : sortie propre."""
+    """Squelette : annonce l'état, rien d'autre."""
+    print("Squelette — rien n'est encore installé (T1.1).")
     return 0
 
 

@@ -1,6 +1,8 @@
 # OBSIA All In One
 
-**Français** | [English](README.md)
+**Status: skeleton (T1.1) — nothing is installed yet.**
+
+[Français](README.fr.md) | **English**
 
 Clone, then one command. Nothing else is required to install: Python 3 and
 git are all you need — no package manager, no service, nothing to keep
@@ -8,7 +10,7 @@ running.
 
 ## Install
 
-**Linux / macOS**
+**Linux** (macOS: not yet tested)
 
 ```bash
 git clone https://github.com/kevines-ods/obsia-all-in-one.git
@@ -37,3 +39,7 @@ them.
 This repository is published on GitHub, over TLS. Before running anything,
 check the commit you cloned against the public history, and read the code:
 it is short on purpose.
+
+## License
+
+AGPL-3.0 — see [LICENSE](LICENSE).
