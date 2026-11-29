@@ -52,8 +52,13 @@ jobs:
 
       - name: Les README se référencent l'un l'autre
         run: |
-          grep -q "README.fr.md" README.md
-          grep -q "README.md" README.fr.md
+          grep -q "](README.fr.md)" README.md
+          grep -q "](README.md)" README.fr.md
+
+      - name: La licence est mentionnée
+        run: |
+          grep -q "AGPL" README.md
+          grep -q "AGPL" README.fr.md
 
       - name: Parité bilingue des titres
         run: |
@@ -63,13 +68,16 @@ jobs:
 
       - name: Aucun secret versionné
         run: |
-          if git ls-files | grep -Eq '(^|/)\.env|\.(key|pem|dec)$'; then
+          if git ls-files | grep -Ev '\.(example|sample|template|dist)$' \
+             | grep -Eq '(^|/)\.env($|\.)|\.(key|pem|dec)$|(^|/)secrets/'; then
             echo 'Un fichier à forme de secret est versionné.'
             exit 1
           fi
-          # --exclude=verifier.yml : ce workflow contient lui-même la
-          # chaîne de recherche ; tout le reste est contrôlé.
-          if grep -rIlq "AGE-SECRET-KEY-" --exclude-dir=.git --exclude=verifier.yml .; then
+          # La chaîne est scindée (pat + -KEY-) pour que ce workflow ne
+          # contienne pas lui-même la clé de recherche — sans quoi il se
+          # détecterait et la CI serait rouge en permanence.
+          pat='AGE-SECRET'
+          if grep -rIlq "${pat}-KEY-" --exclude-dir=.git .; then
             echo 'Une clé age est versionnée.'
             exit 1
           fi
@@ -93,5 +101,8 @@ jobs:
             }
           }
 
-      - name: amorcer.py se lance proprement (python)
-        run: python amorcer.py
+      - name: amorcer.py se lance (py -3 amorcer.py)
+        run: py -3 amorcer.py
+
+      - name: amorcer.cmd se lance (cmd /c amorcer.cmd)
+        run: cmd /c amorcer.cmd
