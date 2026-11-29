@@ -3,7 +3,8 @@ name: Vérifier le squelette
 # T1.1 : le dépôt n'est encore qu'un squelette. Ce workflow ne vérifie que
 # ce qui doit être vrai dès maintenant : les fichiers existent, amorcer.py
 # se compile et se lance proprement, les README portent les commandes
-# figées, et aucun secret n'est versionné.
+# figées, les README se référencent bien l'un l'autre, les titres EN/FR
+# sont en parité, et aucun secret n'est versionné.
 
 on:
   push:
@@ -15,7 +16,7 @@ permissions:
   contents: read
 
 jobs:
-  verifier:
+  linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -46,10 +47,47 @@ jobs:
           grep -q "python3 amorcer.py" README.fr.md
           grep -q "py -3 amorcer.py" README.fr.md
 
+      - name: amorcer.cmd porte la commande figée
+        run: grep -q "py -3 amorcer.py" amorcer.cmd
+
+      - name: Les README se référencent l'un l'autre
+        run: |
+          grep -q "README.fr.md" README.md
+          grep -q "README.md" README.fr.md
+
+      - name: Parité bilingue des titres
+        run: |
+          en=$(grep -c '^## ' README.md)
+          fr=$(grep -c '^## ' README.fr.md)
+          test "$en" -eq "$fr"
+
       - name: Aucun secret versionné
         run: |
-          if [ -f .sops.yaml ] || [ -f age.key ] || [ -f sops-age.key ] || \
-             [ -f .env ] || [ -d secrets ]; then
-            echo "Un fichier à forme de secret est versionné — à retirer."
+          if git ls-files | grep -Eq '(^|/)\.env|\.(key|pem|dec)$'; then
+            echo 'Un fichier à forme de secret est versionné.'
             exit 1
           fi
+          # --exclude=verifier.yml : ce workflow contient lui-même la
+          # chaîne de recherche ; tout le reste est contrôlé.
+          if grep -rIlq "AGE-SECRET-KEY-" --exclude-dir=.git --exclude=verifier.yml .; then
+            echo 'Une clé age est versionnée.'
+            exit 1
+          fi
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Les fichiers du squelette existent
+        run: |
+          $required = "LICENSE", "README.md", "README.fr.md", "amorcer.py", "amorcer.cmd", ".gitignore"
+          foreach ($f in $required) {
+            if (-not (Test-Path $f)) {
+              Write-Error "Manquant : $f"
+              exit 1
+            }
+          }
+
+      - name: amorcer.py se lance proprement (python)
+        run: python amorcer.py
