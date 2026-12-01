@@ -41,8 +41,13 @@ jobs:
       - name: Les tests amorcer.py se compilent
         run: python3 -m py_compile tests/test_amorcer.py
 
-      - name: amorcer.py se lance proprement (aide)
-        run: python3 amorcer.py --help 2>&1 || true
+      - name: amorcer.py --help sort 0 sans rien créer
+        run: |
+          python3 amorcer.py --help
+          # Vérifier qu'aucun dossier n'a été créé
+          test ! -d ".partiel-*" || exit 1
+          test ! -d "OBSIA" || exit 1
+          test ! -d "PROJETS" || exit 1
 
       - name: Exécuter les tests unitaires
         run: python3 -m unittest discover -s tests -v
@@ -114,8 +119,13 @@ jobs:
       - name: Les tests se compilent
         run: py -3 -m py_compile tests/test_amorcer.py
 
-      - name: amorcer.py se lance (py -3 amorcer.py)
-        run: py -3 amorcer.py --help 2>&1 | Out-Null || $true
+      - name: amorcer.py --help sort 0 sans rien créer (Windows)
+        run: |
+          py -3 amorcer.py --help
+          # Vérifier qu'aucun dossier n'a été créé
+          if (Test-Path -Path ".partiel-*") { Write-Error "Dossier .partiel- trouvé"; exit 1 }
+          if (Test-Path -Path "OBSIA") { Write-Error "Dossier OBSIA trouvé"; exit 1 }
+          if (Test-Path -Path "PROJETS") { Write-Error "Dossier PROJETS trouvé"; exit 1 }
 
       - name: Exécuter les tests unitaires
         run: py -3 -m unittest discover -s tests -v

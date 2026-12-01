@@ -7,6 +7,7 @@ Les clones sont simulés par des dépôts git locaux (pas de réseau).
 
 import os
 import sys
+import subprocess
 import tempfile
 import shutil
 import unittest
@@ -18,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from amorcer import (
     verifier_prequis,
-    obtenir_destination,
+    obtenir_destination_from_list,
     valider_destination,
     cloner_depot,
     sonder_machine,
@@ -182,17 +183,17 @@ class TestObtenirDestination(unittest.TestCase):
     def test_destination_depuis_argument(self):
         """Test : destination depuis argument."""
         args = ["amorcer.py", str(Path(self.temp_dir) / "coffre")]
-        dest = obtenir_destination(args)
+        dest = obtenir_destination_from_list(args)
         self.assertIsNotNone(dest)
         self.assertEqual(dest, Path(self.temp_dir) / "coffre")
 
-    def test_destination_relative_resolue(self):
-        """Test : un chemin relatif est résolu en absolu."""
+    def test_destination_relative_preserve(self):
+        """Test : un chemin relatif est préservé (B4: chemin brut avant résolution)."""
         args = ["amorcer.py", "coffre_relatif"]
-        cwd = os.getcwd()
-        dest = obtenir_destination(args)
+        dest = obtenir_destination_from_list(args)
         self.assertIsNotNone(dest)
-        self.assertTrue(dest.is_absolute())
+        # B4: le chemin est préservé tel quel (relatif)
+        self.assertEqual(dest, Path("coffre_relatif"))
 
 
 class TestClonerDepot(unittest.TestCase):
@@ -241,6 +242,12 @@ class TestClonerDepot(unittest.TestCase):
         # Premier clone
         ok, msg = cloner_depot(str(self.obsia_src), dest, "OBSIA")
         self.assertTrue(ok)
+        
+        # Configurer la remote pour pointer vers GitHub (simuler un vrai clone)
+        subprocess.run(
+            ["git", "remote", "set-url", "origin", "https://github.com/kevines-ods/OBSIA.git"],
+            cwd=str(dest), check=True, capture_output=True
+        )
         
         # Deuxième appel (doit être idempotent)
         ok, msg = cloner_depot(str(self.obsia_src), dest, "OBSIA")
@@ -346,22 +353,27 @@ class TestIntegration(unittest.TestCase):
         with mock.patch("builtins.input", return_value=str(coffre_path)):
             with mock.patch("amorcer.verifier_prequis", return_value=(True, "")):
                 with mock.patch("amorcer.cloner_depot") as mock_clone:
-                    with mock.patch("amorcer.sonder_machine", return_value=(True, "", '{"test": "ok"}')):
+                    with mock.patch("amorcer.sonder_machine", return_value=(True, "FR: Sondage terminé avec succès. / EN: Probe completed successfully.", '{"test": "ok"}')):
                         mock_clone.side_effect = [
                             (True, "OBSIA cloné"),
                             (True, "OBSIA-UI cloné"),
                         ]
                         
-                        # Capturer stdout
-                        f = StringIO()
-                        with contextlib.redirect_stdout(f):
-                            result = main_func()
+                        # Capturer stdout et stderr
+                        f_out = StringIO()
+                        f_err = StringIO()
+                        # Passer des arguments explicites pour éviter sys.argv
+                        with contextlib.redirect_stdout(f_out):
+                            with contextlib.redirect_stderr(f_err):
+                                result = main_func(['amorcer.py'])
                         
                         self.assertEqual(result, 0)
-                        output = f.getvalue()
-                        self.assertIn("Destination valide", output)
-                        self.assertIn("Sondage terminé", output)
-                        self.assertIn('{"test": "ok"}', output)
+                        output = f_out.getvalue() + f_err.getvalue()
+                        # Les messages sont maintenant sur stderr
+                        self.assertIn("Destination valide", f_err.getvalue())
+                        self.assertIn("Sondage terminé", f_err.getvalue())
+                        # Le JSON est sur stdout
+                        self.assertIn('{"test": "ok"}', f_out.getvalue())
 
 
 if __name__ == "__main__":
