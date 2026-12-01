@@ -188,6 +188,12 @@ class TestM1M2CloneAtomiqueRejouable(unittest.TestCase):
             cwd=str(dest / "OBSIA"), check=True, capture_output=True
         )
         
+        # Avec la nouvelle logique, il faut un témoin pour la rejouabilité
+        # Créer le témoin avec OBSIA fait
+        import json
+        with open(dest / ".amorcage.json", "w") as f:
+            json.dump({"etapes_faites": ["OBSIA"]}, f)
+        
         # Doit être acceptée pour rejouabilité
         ok, msg = valider_destination(dest)
         self.assertTrue(ok, f"Destination avec OBSIA/ seulement doit être acceptée pour rejouabilité. msg: {msg}")
@@ -221,6 +227,12 @@ class TestM1M2CloneAtomiqueRejouable(unittest.TestCase):
             ["git", "remote", "set-url", "origin", "https://github.com/kevines-ods/OBSIA-UI.git"],
             cwd=str(dest / "PROJETS" / "OBSIA-UI" / "code"), check=True, capture_output=True
         )
+        
+        # Avec la nouvelle logique, il faut un témoin pour la rejouabilité
+        # Créer le témoin avec les deux étapes faites
+        import json
+        with open(dest / ".amorcage.json", "w") as f:
+            json.dump({"etapes_faites": ["OBSIA", "OBSIA-UI"]}, f)
         
         # Doit être acceptée pour rejouabilité
         ok, msg = valider_destination(dest)
@@ -377,11 +389,14 @@ sys.exit(1)
         obsia_ui_dir.mkdir(parents=True)
         (obsia_ui_dir / ".git").mkdir()
         
-        # Mock _est_depot_amorceur pour retourner True pour nos dépôts
-        from amorcer import _est_depot_amorceur
-        with mock.patch('amorcer._est_depot_amorceur', side_effect=lambda p: (
-            str(p) == str(obsia_dir) or str(p) == str(obsia_ui_dir)
-        )):
+        # Avec la nouvelle logique, il faut un témoin avec les deux étapes faites
+        # pour que main() saute les clones et aille directement à la sonde
+        import json
+        with open(dest / ".amorcage.json", "w") as f:
+            json.dump({"etapes_faites": ["OBSIA", "OBSIA-UI"]}, f)
+        
+        # Mock verifier_prequis pour éviter les vérifications réelles
+        with mock.patch('amorcer.verifier_prequis', return_value=(True, "")):
             with contextlib.redirect_stdout(StringIO()) as stdout_capture:
                 with contextlib.redirect_stderr(StringIO()) as stderr_capture:
                     with mock.patch.object(sys, 'argv', ['amorcer.py', str(dest)]):
