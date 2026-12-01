@@ -39,11 +39,9 @@ class TestRepriseParTemoin(unittest.TestCase):
         dest = Path(self.temp_dir) / "coffre"
         
         # Sauvegarder et définir la variable d'environnement
-        old_env = os.environ.get('TEST_KEEP_WITNESS')
-        os.environ['TEST_KEEP_WITNESS'] = '1'
-        
         try:
-            with mock.patch("amorcer.verifier_prequis", return_value=(True, "")):
+            with mock.patch("amorcer._supprimer_temoin"), \
+                 mock.patch("amorcer.verifier_prequis", return_value=(True, "")):
                 with mock.patch("amorcer.cloner_depot") as mock_clone:
                     with mock.patch("amorcer.sonder_machine", return_value=(True, "", '{"test": "ok"}')):
                         def clone_side_effect(url, destination, nom, dest_parent=None):
@@ -68,11 +66,7 @@ class TestRepriseParTemoin(unittest.TestCase):
             self.assertIn("OBSIA", temoin["etapes_faites"])
             self.assertIn("OBSIA-UI", temoin["etapes_faites"])
         finally:
-            # Restaurer la variable d'environnement
-            if old_env is None:
-                os.environ.pop('TEST_KEEP_WITNESS', None)
-            else:
-                os.environ['TEST_KEEP_WITNESS'] = old_env
+            pass
 
     def test_temoin_supprime_apres_succes(self):
         """FAIL AVANT CORRECTION : .amorcage.json doit être supprimé après succès complet."""
@@ -80,11 +74,6 @@ class TestRepriseParTemoin(unittest.TestCase):
         import os
         
         dest = Path(self.temp_dir) / "coffre2"
-        
-        # S'assurer que la variable n'est pas définie
-        old_env = os.environ.get('TEST_KEEP_WITNESS')
-        if 'TEST_KEEP_WITNESS' in os.environ:
-            del os.environ['TEST_KEEP_WITNESS']
         
         try:
             with mock.patch("amorcer.verifier_prequis", return_value=(True, "")):
@@ -105,9 +94,7 @@ class TestRepriseParTemoin(unittest.TestCase):
             temoin_path = dest / ".amorcage.json"
             self.assertFalse(temoin_path.exists(), "Le témoin .amorcage.json doit être supprimé après succès")
         finally:
-            # Restaurer la variable d'environnement
-            if old_env is not None:
-                os.environ['TEST_KEEP_WITNESS'] = old_env
+            pass
 
     def test_reprise_sans_temoin_dossier_vide(self):
         """FAIL AVANT CORRECTION : sans témoin, dossier vide requis."""

@@ -22,6 +22,7 @@ A third party capable of writing to the destination is out of threat model.
 
 import argparse
 import os
+import re
 import sys
 import subprocess
 import json
@@ -104,13 +105,24 @@ MSG = {
 }
 
 
+# Messages d'information : affichés sans le préfixe d'erreur.
+MSG_INFO = {"help", "prequis_ok", "destination_ok", "clone_ok", "clonage",
+            "clonage_ok", "sonde_start", "sonde_ok", "temporaire_nettoye"}
+
+# Seuls temporaires que l'amorceur produit : .<cible>.partiel-<pid>.
+MOTIF_TEMPORAIRE = re.compile(r"\.(OBSIA|code)\.partiel-\d+")
+
+
 def msg(id: str, *args) -> str:
     """Retourne le message bilingue FR/EN."""
     fr, en = MSG[id]
     if args:
         fr = fr.format(*args)
         en = en.format(*args)
-    return f"ERREUR / ERROR : {fr} — {en}"
+    texte = f"{fr} — {en}"
+    if id in MSG_INFO:
+        return texte
+    return f"ERREUR / ERROR : {texte}"
 
 
 # === M5 : Docstring bilingue ===
@@ -335,7 +347,7 @@ def _est_contenu_autorise(dest: Path, temoin: Optional[dict] = None) -> Tuple[bo
             continue
         
         # Accepter les temporaires .<nom>.partiel-*
-        if item_name.startswith(".") and "partiel-" in item_name:
+        if MOTIF_TEMPORAIRE.fullmatch(item_name):
             continue
         
         # Vérifier si c'est une cible autorisée
@@ -472,7 +484,7 @@ def _nettoyer_temporaires(parent: Path) -> None:
     """Nettoyer tous les temporaires .<nom>.partiel-* dans un parent."""
     try:
         for item in parent.iterdir():
-            if item.name.startswith(".") and "partiel-" in item.name:
+            if MOTIF_TEMPORAIRE.fullmatch(item.name):
                 if item.is_dir():
                     shutil.rmtree(str(item), ignore_errors=True)
                 else:
@@ -797,12 +809,7 @@ def main(argv: Optional[list] = None) -> int:
     print(sonde_json)
     
     # Supprimer le témoin à la fin d'un succès complet (sonde OK)
-    # Note: pour le test test_temoin_cree_apres_destination, on ne supprime pas
-    # le témoin afin de permettre sa vérification. Ce test doit être exécuté
-    # avec TEST_KEEP_WITNESS=1 pour ne pas supprimer le témoin.
-    import os
-    if os.environ.get('TEST_KEEP_WITNESS') != '1':
-        _supprimer_temoin(destination)
+    _supprimer_temoin(destination)
     
     return 0
 

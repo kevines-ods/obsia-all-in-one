@@ -46,7 +46,7 @@ jobs:
           python3 amorcer.py --help
           # Vérifier qu'aucun dossier n'a été créé
           # N3/m3: motif exact .<cible>.partiel-XXXX
-          test ! -d ".*.partiel-*" || exit 1
+          if compgen -G '.*.partiel-*' >/dev/null || compgen -G 'PROJETS/OBSIA-UI/.*.partiel-*' >/dev/null; then echo 'temporaire .partiel- restant'; exit 1; fi
           test ! -d "OBSIA" || exit 1
           test ! -d "PROJETS" || exit 1
 
