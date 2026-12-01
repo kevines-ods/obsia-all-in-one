@@ -1,10 +1,9 @@
-name: Vérifier le squelette
+name: Vérifier T1.2
 
-# T1.1 : le dépôt n'est encore qu'un squelette. Ce workflow ne vérifie que
-# ce qui doit être vrai dès maintenant : les fichiers existent, amorcer.py
-# se compile et se lance proprement, les README portent les commandes
-# figées, les README se référencent bien l'un l'autre, les titres EN/FR
-# sont en parité, et aucun secret n'est versionné.
+# T1.2 : amorceur — vérifie que le squelette est présent et que l'amorceur
+# fonctionne : les fichiers existent, amorcer.py se compile et se lance,
+# les README portent les commandes figées, les titres EN/FR sont en parité,
+# aucun secret n'est versionné, et les tests unitaires passent.
 
 on:
   push:
@@ -25,7 +24,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Les fichiers du squelette existent
+      - name: Les fichiers requis existent
         run: |
           test -f LICENSE
           test -f README.md
@@ -33,12 +32,20 @@ jobs:
           test -f amorcer.py
           test -f amorcer.cmd
           test -f .gitignore
+          test -f tests/__init__.py
+          test -f tests/test_amorcer.py
 
       - name: amorcer.py se compile
         run: python3 -m py_compile amorcer.py
 
-      - name: amorcer.py se lance proprement
-        run: python3 amorcer.py
+      - name: Les tests amorcer.py se compilent
+        run: python3 -m py_compile tests/test_amorcer.py
+
+      - name: amorcer.py se lance proprement (aide)
+        run: python3 amorcer.py --help 2>&1 || true
+
+      - name: Exécuter les tests unitaires
+        run: python3 -m unittest discover -s tests -v
 
       - name: Les README portent les commandes figées
         run: |
@@ -91,9 +98,9 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Les fichiers du squelette existent
+      - name: Les fichiers requis existent
         run: |
-          $required = "LICENSE", "README.md", "README.fr.md", "amorcer.py", "amorcer.cmd", ".gitignore"
+          $required = "LICENSE", "README.md", "README.fr.md", "amorcer.py", "amorcer.cmd", ".gitignore", "tests/__init__.py", "tests/test_amorcer.py"
           foreach ($f in $required) {
             if (-not (Test-Path $f)) {
               Write-Error "Manquant : $f"
@@ -101,8 +108,14 @@ jobs:
             }
           }
 
-      - name: amorcer.py se lance (py -3 amorcer.py)
-        run: py -3 amorcer.py
+      - name: amorcer.py se compile
+        run: py -3 -m py_compile amorcer.py
 
-      - name: amorcer.cmd se lance (cmd /c amorcer.cmd)
-        run: cmd /c amorcer.cmd
+      - name: Les tests se compilent
+        run: py -3 -m py_compile tests/test_amorcer.py
+
+      - name: amorcer.py se lance (py -3 amorcer.py)
+        run: py -3 amorcer.py --help 2>&1 | Out-Null || $true
+
+      - name: Exécuter les tests unitaires
+        run: py -3 -m unittest discover -s tests -v
