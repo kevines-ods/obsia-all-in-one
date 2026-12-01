@@ -45,7 +45,8 @@ jobs:
         run: |
           python3 amorcer.py --help
           # Vérifier qu'aucun dossier n'a été créé
-          test ! -d ".partiel-*" || exit 1
+          # N3/m3: motif exact .<cible>.partiel-XXXX
+          test ! -d ".*.partiel-*" || exit 1
           test ! -d "OBSIA" || exit 1
           test ! -d "PROJETS" || exit 1
 
@@ -123,7 +124,8 @@ jobs:
         run: |
           py -3 amorcer.py --help
           # Vérifier qu'aucun dossier n'a été créé
-          if (Test-Path -Path ".partiel-*") { Write-Error "Dossier .partiel- trouvé"; exit 1 }
+          # N3/m3: motif exact .<cible>.partiel-XXXX
+          if (Test-Path -Path ".*.partiel-*") { Write-Error "Dossier .*.partiel- trouvé"; exit 1 }
           if (Test-Path -Path "OBSIA") { Write-Error "Dossier OBSIA trouvé"; exit 1 }
           if (Test-Path -Path "PROJETS") { Write-Error "Dossier PROJETS trouvé"; exit 1 }
 

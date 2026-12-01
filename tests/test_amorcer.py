@@ -88,13 +88,14 @@ class TestDestination(unittest.TestCase):
         self.assertIn("n'est pas vide", msg)
 
     def test_destination_coffre_existant_obsia(self):
-        """Test : refus d'un coffre existant (OBSIA/ présent)."""
+        """Test : refus d'un coffre existant (OBSIA/ présent) - sans témoin, dossier non vide."""
         chemin = Path(self.temp_dir) / "coffre_existant"
         chemin.mkdir()
         (chemin / "OBSIA").mkdir()
         ok, msg = valider_destination(chemin)
         self.assertFalse(ok)
-        self.assertIn("coffre existe déjà", msg)
+        # Sans témoin, OBSIA/ seul = dossier non vide
+        self.assertIn("n'est pas vide", msg)
 
     def test_destination_coffre_existant_agents_md(self):
         """Test : refus d'un coffre existant (AGENTS.md présent)."""
