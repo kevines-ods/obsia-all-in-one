@@ -1,9 +1,11 @@
-"""T1.2 — mineurs de la 3e relecture (N6, N7, N9)."""
+"""T1.2 — mineurs de la 3e relecture (N6, N7, N9) + T1.2ter messages qui guident."""
 
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -47,6 +49,53 @@ class TestN9PasDeCrochetDeTest(unittest.TestCase):
     def test_code_sans_variable_de_test(self):
         source = Path(amorcer.__file__).read_text(encoding="utf-8")
         self.assertNotIn("TEST_KEEP_WITNESS", source)
+
+
+class TestT12terMessagesGuidage(unittest.TestCase):
+    """T1.2ter — prérequis manquants : l'erreur est suivie, à la ligne, d'une aide."""
+
+    @staticmethod
+    def _run_manquant(cible):
+        """Mock de subprocess.run : lève FileNotFoundError pour `cible`, sinon ok."""
+        def run(args, *a, **kw):
+            if args[0] == cible:
+                raise FileNotFoundError(f"{args[0]}: command not found")
+            return subprocess.CompletedProcess(args=args, returncode=0)
+        return run
+
+    def test_git_manquant_windows(self):
+        with mock.patch("sys.platform", "win32"), \
+                mock.patch("amorcer.subprocess.run",
+                           side_effect=self._run_manquant("git")):
+            ok, message = amorcer.verifier_prequis()
+        self.assertFalse(ok)
+        self.assertIn("winget install --id Git.Git", message)
+
+    def test_git_manquant_linux(self):
+        with mock.patch("sys.platform", "linux"), \
+                mock.patch("amorcer.subprocess.run",
+                           side_effect=self._run_manquant("git")):
+            ok, message = amorcer.verifier_prequis()
+        self.assertFalse(ok)
+        self.assertIn("apt install git", message)
+        self.assertNotIn("winget", message)
+
+    def test_python_manquant_windows(self):
+        with mock.patch("sys.platform", "win32"), \
+                mock.patch("amorcer.subprocess.run",
+                           side_effect=self._run_manquant(sys.executable)):
+            ok, message = amorcer.verifier_prequis()
+        self.assertFalse(ok)
+        self.assertIn("winget install --id Python.Python.3.12", message)
+
+    def test_python_manquant_linux(self):
+        with mock.patch("sys.platform", "linux"), \
+                mock.patch("amorcer.subprocess.run",
+                           side_effect=self._run_manquant(sys.executable)):
+            ok, message = amorcer.verifier_prequis()
+        self.assertFalse(ok)
+        self.assertIn("apt install python3", message)
+        self.assertNotIn("winget", message)
 
 
 if __name__ == "__main__":
