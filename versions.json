@@ -1,0 +1,56 @@
+{
+  "sops": {
+    "version": "3.13.3",
+    "linux-x64": {
+      "url": "https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64",
+      "sha256": "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b",
+      "type": "binaire",
+      "fichiers": {
+        "sops-v3.13.3.linux.amd64": "sops"
+      },
+      "empreintes": {
+        "sops": "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b"
+      }
+    },
+    "windows-x64": {
+      "url": "https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.amd64.exe",
+      "sha256": "a4a9a398858fe8b2ef72d9686d930bf7c5cece9be74ad83ac3b53cfdd70e6b1c",
+      "type": "binaire",
+      "fichiers": {
+        "sops-v3.13.3.amd64.exe": "sops.exe"
+      },
+      "empreintes": {
+        "sops.exe": "a4a9a398858fe8b2ef72d9686d930bf7c5cece9be74ad83ac3b53cfdd70e6b1c"
+      }
+    }
+  },
+  "age": {
+    "version": "1.4.0",
+    "linux-x64": {
+      "url": "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz",
+      "sha256": "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd",
+      "type": "tar.gz",
+      "fichiers": {
+        "age/age": "age",
+        "age/age-keygen": "age-keygen"
+      },
+      "empreintes": {
+        "age": "6626cb0c408c915ed7a0142e07a372407b7026acc851ae9850bdfed17f5707af",
+        "age-keygen": "bcc001aa922dd062ebc8a83385abac101737e3cab7e7efc316097c374fabb7e3"
+      }
+    },
+    "windows-x64": {
+      "url": "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-windows-amd64.zip",
+      "sha256": "127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f",
+      "type": "zip",
+      "fichiers": {
+        "age/age.exe": "age.exe",
+        "age/age-keygen.exe": "age-keygen.exe"
+      },
+      "empreintes": {
+        "age.exe": "9524968f96e3295ff5366c722aa60270e6833f3e4f6886660558fba34fc377a7",
+        "age-keygen.exe": "79a2c0a7be8146525a883ce1e2614289f158bc33607e4d5d7f9b4cad6056ef43"
+      }
+    }
+  }
+}
