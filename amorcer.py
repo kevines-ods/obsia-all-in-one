@@ -46,6 +46,30 @@ MSG = {
                                "Python 3 is required but is not available."),
     "prequis_git_missing": ("git est requis mais n'est pas disponible.",
                             "git is required but is not available."),
+    "aide_git_windows": ("Installez git : `winget install --id Git.Git -e` "
+                         "(ou https://git-scm.com/download/win), puis fermez et "
+                         "rouvrez le terminal et relancez.",
+                         "Install git: `winget install --id Git.Git -e` "
+                         "(or https://git-scm.com/download/win), then close and "
+                         "reopen the terminal and run again."),
+    "aide_git_linux": ("Installez git avec le gestionnaire de paquets "
+                       "(ex. `sudo apt install git`, `sudo dnf install git`, "
+                       "`sudo pacman -S git`), puis relancez.",
+                       "Install git with your package manager "
+                       "(e.g. `sudo apt install git`, `sudo dnf install git`, "
+                       "`sudo pacman -S git`), then run again."),
+    "aide_python_windows": ("Installez Python : `winget install --id Python.Python.3.12 -e` "
+                            "(ou https://www.python.org/downloads/windows/), puis fermez et "
+                            "rouvrez le terminal et relancez.",
+                            "Install Python: `winget install --id Python.Python.3.12 -e` "
+                            "(or https://www.python.org/downloads/windows/), then close and "
+                            "reopen the terminal and run again."),
+    "aide_python_linux": ("Installez Python 3 avec le gestionnaire de paquets "
+                          "(ex. `sudo apt install python3`, `sudo dnf install python3`, "
+                          "`sudo pacman -S python`), puis relancez.",
+                          "Install Python 3 with your package manager "
+                          "(e.g. `sudo apt install python3`, `sudo dnf install python3`, "
+                          "`sudo pacman -S python`), then run again."),
     "parent_nonexistent": ("Le dossier parent n'existe pas : {}",
                            "Parent directory does not exist: {}"),
     "parent_not_dir": ("Le parent n'est pas un dossier : {}",
@@ -107,7 +131,9 @@ MSG = {
 
 # Messages d'information : affichés sans le préfixe d'erreur.
 MSG_INFO = {"help", "prequis_ok", "destination_ok", "clone_ok", "clonage",
-            "clonage_ok", "sonde_start", "sonde_ok", "temporaire_nettoye"}
+            "clonage_ok", "sonde_start", "sonde_ok", "temporaire_nettoye",
+            "aide_git_windows", "aide_git_linux",
+            "aide_python_windows", "aide_python_linux"}
 
 # Seuls temporaires que l'amorceur produit : .<cible>.partiel-<pid>.
 MOTIF_TEMPORAIRE = re.compile(r"\.(OBSIA|code)\.partiel-\d+")
@@ -195,6 +221,8 @@ def verifier_prequis() -> Tuple[bool, str]:
     Returns:
         Tuple[bool, str]: (succes, message_d_erreur_bilingue)
     """
+    est_windows = sys.platform.startswith("win")
+
     # Vérifier Python 3
     try:
         subprocess.run(
@@ -204,7 +232,8 @@ def verifier_prequis() -> Tuple[bool, str]:
             stderr=subprocess.PIPE,
         )
     except (subprocess.CalledProcessError, FileNotFoundError) as e:
-        return False, msg("prequis_python_missing")
+        aide = msg("aide_python_windows" if est_windows else "aide_python_linux")
+        return False, msg("prequis_python_missing") + "\n" + aide
     
     # Vérifier git
     try:
@@ -215,7 +244,8 @@ def verifier_prequis() -> Tuple[bool, str]:
             stderr=subprocess.PIPE,
         )
     except (subprocess.CalledProcessError, FileNotFoundError) as e:
-        return False, msg("prequis_git_missing")
+        aide = msg("aide_git_windows" if est_windows else "aide_git_linux")
+        return False, msg("prequis_git_missing") + "\n" + aide
     
     return True, ""
 
