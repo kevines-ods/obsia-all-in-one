@@ -463,7 +463,7 @@ class TestIntegration(unittest.TestCase):
         err = StringIO()
         with mock.patch("amorcer.magasin_secrets.preparer", return_value=etat), \
              contextlib.redirect_stderr(err):
-            ok, message = amorcer.preparer_secrets()
+            ok, message = amorcer.preparer_secrets(Path("coffre"))
         self.assertTrue(ok)
         self.assertIsNone(message)
         self.assertIn("secrets communs : créé", err.getvalue())

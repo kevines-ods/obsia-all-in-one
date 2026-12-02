@@ -183,6 +183,12 @@ jobs:
           apres=$(cd "$CFG" && sha256sum sops/age/keys.txt obsia/*.yaml obsia/.sops.yaml obsia/obsia-ui.env)
           test "$avant" = "$apres" || { echo 'un second amorçage a modifié la clé ou les secrets'; exit 1; }
           echo 'secrets : clé age 0600, jeton déchiffrable (43), rien d écrasé au second amorçage'
+          # Chaque réglage écrit est bien un nom que lit OBSIA-UI (sur le dépôt cloné).
+          for nom in $(grep -v '^#' "$CFG/obsia/obsia-ui.env" | cut -d= -f1); do
+            grep -q "\"$nom\"" "$DEST/PROJETS/OBSIA-UI/code/obsia_ui/config.py" || { echo "réglage inconnu d'OBSIA-UI : $nom"; exit 1; }
+          done
+          grep -q "^OBSIA_VAULT_PATH=" "$CFG/obsia/obsia-ui.env" || { echo 'OBSIA_VAULT_PATH manquant'; exit 1; }
+          echo 'réglages : noms reconnus par OBSIA-UI, chemin du coffre présent'
           echo 'OK — verticale bout en bout (Linux) validée'
 
   windows-bout-en-bout:
