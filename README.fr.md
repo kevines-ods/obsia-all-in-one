@@ -39,7 +39,8 @@ eux.
 
 Ce dépôt est publié sur GitHub, en TLS. Avant d'exécuter quoi que ce soit,
 vérifiez le commit cloné dans l'historique public, et lisez le code : il est
-court à dessein.
+court à dessein. La CI installe réellement sur Linux et Windows (chemin avec
+espaces et accents).
 
 ## Licence
 
