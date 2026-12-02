@@ -96,6 +96,17 @@ class PlacementTests(unittest.TestCase):
             self.assertEqual((d / "c").read_bytes(), b"chiffre")
 
 
+    def test_repli_ecriture_echouee_ne_laisse_pas_de_cible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "t").write_bytes(b"chiffre")
+            with mock.patch("magasin_secrets.os.link", side_effect=OSError("pas de liens")), \
+                 mock.patch("magasin_secrets.Path.read_bytes", side_effect=OSError("disque plein")):
+                with self.assertRaises(OSError):
+                    magasin_secrets._placer_sans_ecraser(d / "t", d / "c")
+            self.assertFalse((d / "c").exists())
+
+
 class GardeFouTests(unittest.TestCase):
     def test_chaque_fichier_de_tests_importe_le_garde_fou(self):
         # Un test qui oublierait le garde-fou pourrait écrire dans la vraie configuration.

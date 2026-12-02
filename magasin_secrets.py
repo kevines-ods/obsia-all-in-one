@@ -87,8 +87,13 @@ def _placer_sans_ecraser(tmp: Path, cible: Path) -> None:
         except FileExistsError:
             raise SecretsError(f"Le fichier existe déjà, il n'est pas écrasé : {cible}",
                                f"The file already exists and is not overwritten: {cible}")
-        with os.fdopen(fd, "wb") as f:
-            f.write(tmp.read_bytes())
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(tmp.read_bytes())
+        except BaseException:
+            # Une cible à moitié écrite serait prise pour « déjà présente » à la relance.
+            cible.unlink(missing_ok=True)
+            raise
     tmp.unlink()
 
 
