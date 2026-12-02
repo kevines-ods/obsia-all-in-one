@@ -1,6 +1,6 @@
 # OBSIA All In One
 
-**État : squelette (T1.1) — rien n'est encore installé.**
+**État : T1.2 — amorceur : crée le coffre, clone OBSIA + OBSIA-UI, sonde la machine.**
 
 [English](README.md) | **Français**
 

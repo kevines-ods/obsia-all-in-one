@@ -1,6 +1,6 @@
 # OBSIA All In One
 
-**Status: skeleton (T1.1) — nothing is installed yet.**
+**Status: T1.2 — starter: creates vault, clones OBSIA + OBSIA-UI, probes machine.**
 
 [Français](README.fr.md) | **English**
 

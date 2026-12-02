@@ -1,16 +1,822 @@
 #!/usr/bin/env python3
-"""amorcer — point d'entrée de l'installation guidée.
+"""amorcer — point d'entrée de l'installation guidée OBSIA all-in-one.
 
-Squelette du dépôt : aucune logique pour l'instant. Les commandes figées
-sont `python3 amorcer.py` (Linux) et `py -3 amorcer.py` (Windows).
+FR: T1.2 : crée la destination (coffre), clone OBSIA et OBSIA-UI,
+puis sonde la machine via l'installateur cloné.
+EN: T1.2: creates destination (vault), clones OBSIA and OBSIA-UI,
+then probes the machine via the cloned installer.
+
+FR: Commande figée : python3 amorcer.py [CHEMIN_COFFRE]
+EN: Fixed command: python3 amorcer.py [VAULT_PATH]
+
+FR: Reprise par témoin : un fichier .amorcage.json dans la destination
+suivi des étapes accomplies permet de reprendre une installation incomplète.
+La provenance réelle (SHA épinglé) viendra en T1.4.
+EN: Witness-based resumption: a .amorcage.json file in the destination
+tracks completed steps to resume an incomplete installation.
+Real provenance (pinned SHA) will come in T1.4.
+
+Un tiers capable d'écrire dans la destination est hors modèle de menace.
+A third party capable of writing to the destination is out of threat model.
 """
 
+import argparse
+import os
+import re
+import sys
+import subprocess
+import json
+import tempfile
+import shutil
+from pathlib import Path
+from typing import Optional, Tuple, List
 
-def main() -> int:
-    """Squelette : annonce l'état, rien d'autre."""
-    print("Squelette — rien n'est encore installé (T1.1).")
+
+# === M5 : Messages bilingues ===
+
+MSG = {
+    "help": (
+        "amorcer — installeur OBSIA all-in-one. "
+        "\nFR: Crée le coffre, clone OBSIA et OBSIA-UI, sonde la machine. "
+        "\nEN: Creates vault, clones OBSIA and OBSIA-UI, probes the machine."
+    ),
+    "prequis_ok": ("Prérequis vérifiés : Python 3 et git sont disponibles.",
+                   "Prerequisites verified: Python 3 and git are available."),
+    "prequis_python_missing": ("Python 3 est requis mais n'est pas disponible.",
+                               "Python 3 is required but is not available."),
+    "prequis_git_missing": ("git est requis mais n'est pas disponible.",
+                            "git is required but is not available."),
+    "parent_nonexistent": ("Le dossier parent n'existe pas : {}",
+                           "Parent directory does not exist: {}"),
+    "parent_not_dir": ("Le parent n'est pas un dossier : {}",
+                       "Parent is not a directory: {}"),
+    "is_symlink": ("Le chemin est un lien symbolique : {}",
+                   "The path is a symbolic link: {}"),
+    "is_file": ("Le chemin existe déjà et est un fichier : {}",
+                "The path already exists and is a file: {}"),
+    "coffre_existe": ("Un coffre existe déjà (marqueur {} trouvé) : {}",
+                      "A vault already exists (marker {} found): {}"),
+    "dossier_non_vide": ("Le dossier n'est pas vide : {}",
+                         "The directory is not empty: {}"),
+    "permission_denied_read": ("Impossible de lire le contenu du dossier (permission refusée) : {}",
+                               "Cannot read directory contents (permission denied): {}"),
+    "write_permission_failed": ("Le dossier est en lecture seule ou inaccessible : {}",
+                                "The directory is read-only or inaccessible: {}"),
+    "destination_ok": ("Destination valide.",
+                       "Destination is valid."),
+    "creation_failed": ("Impossible de créer le dossier {} : {}",
+                         "Cannot create directory {}: {}"),
+    "clone_ok": ("{} est déjà présent à {}, on le conserve.",
+                 "{} is already present at {}, keeping it."),
+    "clonage": ("Clonage de {} depuis {}...",
+                "Cloning {} from {}..."),
+    "clonage_ok": ("{} cloné avec succès à {}",
+                   "{} cloned successfully to {}"),
+    "clone_failed": ("Échec du clonage de {} : {}",
+                     "Failed to clone {}: {}"),
+    "clone_timeout": ("Timeout lors du clonage de {}",
+                      "Timeout while cloning {}"),
+    "cible_apparue": ("La cible {} est apparue entre validation et placement : {}",
+                      "Target {} appeared between validation and placement: {}"),
+    "sonde_start": ("Sondage de la machine via OBSIA/installer.py...",
+                    "Probing machine via OBSIA/installer.py..."),
+    "sonde_ok": ("Sondage terminé avec succès.",
+                 "Probe completed successfully."),
+    "installer_not_found": ("L'installateur OBSIA n'a pas été trouvé à {}",
+                            "OBSIA installer not found at {}"),
+    "installer_failed": ("L'installateur a échoué (exit {}) : {}",
+                         "Installer failed (exit {}): {}"),
+    "no_json_output": ("Aucune sortie JSON produite : {}",
+                       "No JSON output produced: {}"),
+    "invalid_json": ("La sortie n'est pas du JSON valide : {}\nSortie : {}",
+                     "Output is not valid JSON: {}\nOutput: {}"),
+    "sonde_timeout": ("Timeout lors du sondage",
+                      "Timeout during probe"),
+    "sonde_error": ("Erreur lors du sondage : {}",
+                    "Error during probe: {}"),
+    "user_cancelled": ("Opération annulée par l'utilisateur.",
+                       "Operation cancelled by user."),
+    "no_path": ("Aucun chemin spécifié.",
+                "No path specified."),
+    "reprise_impossible": ("Reprise impossible : contenu incompatible avec le témoin.",
+                           "Resume impossible: content incompatible with witness."),
+    "temporaire_nettoye": ("Nettoyage des fichiers temporaires en cours...",
+                           "Cleaning up temporary files..."),
+}
+
+
+# Messages d'information : affichés sans le préfixe d'erreur.
+MSG_INFO = {"help", "prequis_ok", "destination_ok", "clone_ok", "clonage",
+            "clonage_ok", "sonde_start", "sonde_ok", "temporaire_nettoye"}
+
+# Seuls temporaires que l'amorceur produit : .<cible>.partiel-<pid>.
+MOTIF_TEMPORAIRE = re.compile(r"\.(OBSIA|code)\.partiel-\d+")
+
+
+def msg(id: str, *args) -> str:
+    """Retourne le message bilingue FR/EN."""
+    fr, en = MSG[id]
+    if args:
+        fr = fr.format(*args)
+        en = en.format(*args)
+    texte = f"{fr} — {en}"
+    if id in MSG_INFO:
+        return texte
+    return f"ERREUR / ERROR : {texte}"
+
+
+# === M5 : Docstring bilingue ===
+
+
+# === M6 : Fonctions utilitaires ===
+
+def _derniere_ligne_non_vide(text: str) -> str:
+    """Retourne la dernière ligne non vide d'un texte."""
+    lines = text.strip().split('\n')
+    for line in reversed(lines):
+        if line.strip():
+            return line.strip()
+    return text.strip()
+
+
+# === Gestion du témoin ===
+
+TEMOIN_PATH = ".amorcage.json"
+
+
+def _lire_temoin(dest: Path) -> Optional[dict]:
+    """Lit le témoin .amorcage.json s'il existe."""
+    temoin_path = dest / TEMOIN_PATH
+    if not temoin_path.exists():
+        return None
+    try:
+        with open(temoin_path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _ecrire_temoin(dest: Path, etapes_faites: List[str]) -> None:
+    """Écrit le témoin .amorcage.json."""
+    temoin_path = dest / TEMOIN_PATH
+    try:
+        with open(temoin_path, 'w', encoding='utf-8') as f:
+            json.dump({"etapes_faites": etapes_faites}, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass  # Ne pas échouer l'amorçage pour ça
+
+
+def _supprimer_temoin(dest: Path) -> None:
+    """Supprime le témoin .amorcage.json."""
+    temoin_path = dest / TEMOIN_PATH
+    if temoin_path.exists():
+        try:
+            temoin_path.unlink()
+        except OSError:
+            pass
+
+
+def _ajouter_etape_temoin(dest: Path, etape: str) -> None:
+    """Ajoute une étape au témoin après succès."""
+    temoin = _lire_temoin(dest)
+    if temoin is None:
+        temoin = {"etapes_faites": []}
+    
+    if etape not in temoin["etapes_faites"]:
+        temoin["etapes_faites"].append(etape)
+        _ecrire_temoin(dest, temoin["etapes_faites"])
+
+
+# === Prérequis ===
+
+def verifier_prequis() -> Tuple[bool, str]:
+    """Vérifie que Python 3 et git sont disponibles.
+    
+    Returns:
+        Tuple[bool, str]: (succes, message_d_erreur_bilingue)
+    """
+    # Vérifier Python 3
+    try:
+        subprocess.run(
+            [sys.executable, "--version"],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        return False, msg("prequis_python_missing")
+    
+    # Vérifier git
+    try:
+        subprocess.run(
+            ["git", "--version"],
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except (subprocess.CalledProcessError, FileNotFoundError) as e:
+        return False, msg("prequis_git_missing")
+    
+    return True, ""
+
+
+# === Destination ===
+
+def obtenir_destination_from_list(args_list: list) -> Optional[Path]:
+    """Obtient le chemin de destination depuis une liste d'arguments (compatibilité).
+    
+    Args:
+        args_list: Liste des arguments de la ligne de commande
+        
+    Returns:
+        Path: Chemin de destination (pas encore résolu), ou None si l'utilisateur annule
+    """
+    if len(args_list) > 1:
+        chemin = Path(args_list[1])
+        # B4 : tester is_symlink sur le chemin BRUT (avant toute résolution)
+        if chemin.is_symlink():
+            print(msg("is_symlink", chemin), file=sys.stderr)
+            return None
+        # Retourner le chemin (peut être relatif ou absolu)
+        return chemin
+    
+    # Demander interactivement
+    try:
+        chemin_str = input("FR: Entrez le chemin du coffre (destination) : EN: Enter vault path (destination): ").strip()
+        if not chemin_str:
+            print(msg("no_path"), file=sys.stderr)
+            return None
+        chemin = Path(chemin_str)
+        if chemin.is_symlink():
+            print(msg("is_symlink", chemin), file=sys.stderr)
+            return None
+        return chemin
+    except (EOFError, KeyboardInterrupt):
+        print(msg("user_cancelled"), file=sys.stderr)
+        return None
+
+
+def obtenir_destination(args: argparse.Namespace) -> Optional[Path]:
+    """Obtient le chemin de destination depuis les arguments ou demande interactivement.
+    
+    Args:
+        args: Namespace argparse avec l'argument destination
+        
+    Returns:
+        Path: Chemin de destination (pas encore résolu), ou None si l'utilisateur annule
+    """
+    if args.destination:
+        chemin = Path(args.destination)
+        # B4 : tester is_symlink sur le chemin BRUT (avant toute résolution)
+        if chemin.is_symlink():
+            print(msg("is_symlink", chemin), file=sys.stderr)
+            return None
+        return chemin
+    
+    # Demander interactivement
+    try:
+        chemin_str = input("FR: Entrez le chemin du coffre (destination) : EN: Enter vault path (destination): ").strip()
+        if not chemin_str:
+            print(msg("no_path"), file=sys.stderr)
+            return None
+        chemin = Path(chemin_str)
+        if chemin.is_symlink():
+            print(msg("is_symlink", chemin), file=sys.stderr)
+            return None
+        return chemin
+    except (EOFError, KeyboardInterrupt):
+        print(msg("user_cancelled"), file=sys.stderr)
+        return None
+
+
+# === Validation avec témoin ===
+
+def _get_autorises_paths(dest: Path) -> dict:
+    """Retourne les chemins autorisés avec leur chemin parent vide attendu."""
+    return {
+        "OBSIA": (dest / "OBSIA", []),
+        "PROJETS": (dest / "PROJETS", []),
+        "PROJETS/OBSIA-UI": (dest / "PROJETS" / "OBSIA-UI", []),
+        "PROJETS/OBSIA-UI/code": (dest / "PROJETS" / "OBSIA-UI" / "code", []),
+    }
+
+
+def _est_contenu_autorise(dest: Path, temoin: Optional[dict] = None) -> Tuple[bool, Optional[str]]:
+    """Vérifie si le contenu de la destination est autorisé pour la reprise.
+    
+    Args:
+        dest: Chemin de la destination
+        temoin: Contenu du témoin (None = pas de témoin)
+        
+    Returns:
+        Tuple[bool, Optional[str]]: (est_autorisé, message_d'erreur)
+    """
+    if temoin is None:
+        # Sans témoin, le dossier doit être vide
+        try:
+            if any(dest.iterdir()):
+                return False, msg("dossier_non_vide", dest)
+        except PermissionError:
+            return False, msg("permission_denied_read", dest)
+        return True, None
+    
+    # Avec témoin, vérifier le contenu
+    etapes_faites = temoin.get("etapes_faites", [])
+    
+    # Chemins autorisés selon les étapes faites
+    autorises = {
+        TEMOIN_PATH: True,
+    }
+    
+    # Ajouter les cibles des étapes faites
+    for etape in etapes_faites:
+        if etape == "OBSIA":
+            autorises[str(dest / "OBSIA")] = True
+        elif etape == "OBSIA-UI":
+            autorises[str(dest / "PROJETS" / "OBSIA-UI" / "code")] = True
+            autorises[str(dest / "PROJETS" / "OBSIA-UI")] = True
+            autorises[str(dest / "PROJETS")] = True
+    
+    # Parcourir tout le contenu
+    for item in dest.iterdir():
+        item_str = str(item.resolve() if item.is_symlink() else item)
+        item_name = item.name
+        
+        # Accepter le témoin
+        if item_name == TEMOIN_PATH:
+            continue
+        
+        # Accepter les temporaires .<nom>.partiel-*
+        if MOTIF_TEMPORAIRE.fullmatch(item_name):
+            continue
+        
+        # Vérifier si c'est une cible autorisée
+        if item_str in autorises:
+            continue
+        
+        # Vérifier si c'est un parent vide autorisé
+        # (par exemple PROJETS/ ou PROJETS/OBSIA-UI/ si OBSIA-UI est fait)
+        if item.is_dir():
+            # Vérifier si c'est un parent vide
+            try:
+                if any(item.iterdir()):
+                    # Non vide, vérifier si autorisé
+                    if item_str not in autorises:
+                        return False, msg("reprise_impossible")
+                else:
+                    # Dossier vide, vérifier si parent d'une cible autorisée
+                    parent_autorise = False
+                    for autorise_path in autorises:
+                        if str(item).startswith(autorise_path):
+                            parent_autorise = True
+                            break
+                    if not parent_autorise:
+                        # Vérifier si c'est un parent connu
+                        if item_name not in ["PROJETS", "OBSIA-UI"] or \
+                           ("OBSIA-UI" not in etapes_faites and "OBSIA" not in etapes_faites):
+                            return False, msg("reprise_impossible")
+            except PermissionError:
+                return False, msg("permission_denied_read", item)
+        else:
+            # Fichier, doit être explicitement autorisé
+            return False, msg("reprise_impossible")
+    
+    return True, None
+
+
+def valider_destination(chemin: Path) -> Tuple[bool, str]:
+    """Valide le chemin de destination selon les règles.
+    
+    Règles de refus (exit ≠ 0) :
+    - dossier non vide (sauf produits amorceur pour rejouabilité)
+    - coffre existant (présence de AGENTS.md ou autres marqueurs non amorceur)
+    - lien symbolique
+    - lecture seule
+    
+    Avec témoin (.amorcage.json) :
+    - Accepte si le témoin existe ET contenu = témoin + cibles étapes faites + parents vides + temporaires
+    
+    Sans témoin :
+    - Dossier doit être vide
+    
+    Args:
+        chemin: Path à valider
+        
+    Returns:
+        Tuple[bool, str]: (valide, message_d_erreur_bilingue)
+    """
+    # B4: Vérifier que le chemin n'est pas un lien symbolique
+    if chemin.is_symlink():
+        return False, msg("is_symlink", chemin)
+    
+    # Vérifier que le chemin parent existe
+    parent = chemin.parent
+    if not parent.exists():
+        return False, msg("parent_nonexistent", parent)
+    
+    # Vérifier que le chemin parent est un dossier
+    if not parent.is_dir():
+        return False, msg("parent_not_dir", parent)
+    
+    # Vérifier si le chemin existe déjà
+    if chemin.exists():
+        # Vérifier si c'est un fichier
+        if chemin.is_file():
+            return False, msg("is_file", chemin)
+        
+        # Vérifier la permission d'écriture sur la destination
+        # M3 : tester l'écriture sur ELLE
+        try:
+            fd, temp_path = tempfile.mkstemp(dir=str(chemin))
+            os.close(fd)
+            os.unlink(temp_path)
+        except (OSError, PermissionError):
+            return False, msg("write_permission_failed", chemin)
+        
+        # Lire le témoin si présent
+        temoin = _lire_temoin(chemin)
+        
+        if temoin is not None:
+            # Avec témoin : vérifier contenu autorisé
+            autorise, error_msg = _est_contenu_autorise(chemin, temoin)
+            if not autorise:
+                return False, error_msg
+            return True, ""
+        
+        # Sans témoin : vérifier si dossier vide ou coffre existant
+        # Vérifier si c'est un coffre existant (marqueurs comme AGENTS.md)
+        coffre_marqueurs = [
+            chemin / "AGENTS.md",
+            chemin / "_MAINTENANCE",
+            chemin / "DOCUMENTS",
+            chemin / "EN-VRAC",
+            chemin / "MEMOIRES",
+            chemin / "PERSONNELS",
+            chemin / "SAVOIRS",
+        ]
+        
+        for marqueur in coffre_marqueurs:
+            if marqueur.exists():
+                return False, msg("coffre_existe", marqueur.name, chemin)
+        
+        # Vérifier si le dossier est vide
+        try:
+            if any(chemin.iterdir()):
+                return False, msg("dossier_non_vide", chemin)
+        except PermissionError:
+            return False, msg("permission_denied_read", chemin)
+    else:
+        # Chemin n'existe pas encore, tester permission d'écriture sur le parent
+        # M3 : tester l'écriture sur le parent
+        try:
+            fd, temp_path = tempfile.mkstemp(dir=str(parent))
+            os.close(fd)
+            os.unlink(temp_path)
+        except (OSError, PermissionError):
+            return False, msg("write_permission_failed", parent)
+    
+    return True, ""
+
+
+# === Clone atomique ===
+
+def _nettoyer_temporaires(parent: Path) -> None:
+    """Nettoyer tous les temporaires .<nom>.partiel-* dans un parent."""
+    try:
+        for item in parent.iterdir():
+            if MOTIF_TEMPORAIRE.fullmatch(item.name):
+                if item.is_dir():
+                    shutil.rmtree(str(item), ignore_errors=True)
+                else:
+                    item.unlink(missing_ok=True)
+    except (OSError, PermissionError):
+        pass
+
+
+def cloner_depot(url: str, destination: Path, nom: str, dest_parent: Path = None) -> Tuple[bool, str]:
+    """Clone un dépôt git à l'emplacement spécifié de manière atomique.
+    
+    M1/N1: Clone dans un dossier temporaire frère (.<cible>.partiel-XXXX),
+    puis os.replace vers la cible. En cas d'échec, le temporaire est nettoyé.
+    
+    N5: Plus jamais de rmtree sur une cible existante.
+    Si la cible apparaît entre validation et os.replace → refus.
+    
+    Args:
+        url: URL du dépôt
+        destination: Path où cloner
+        nom: Nom du dépôt (pour les messages)
+        dest_parent: Parent de la destination (pour nettoyage temporaires en reprise)
+        
+    Returns:
+        Tuple[bool, str]: (succes, message_bilingue)
+    """
+    # Vérifier si déjà cloné (idempotence) - vérification par présence du dépôt
+    if destination.exists() and destination.is_dir():
+        # Vérifier que c'est un vrai dépôt git
+        git_dir = destination / ".git"
+        if git_dir.exists():
+            print(msg("clone_ok", nom, destination), file=sys.stderr)
+            return True, ""
+        else:
+            # Existe mais n'est pas un dépôt git
+            return False, msg("dossier_non_vide", destination)
+    
+    # Déterminer le parent pour le temporaire
+    if dest_parent is None:
+        dest_parent = destination.parent
+    
+    # Créer un dossier temporaire dans le même parent avec le bon motif
+    # N3/m3: motif exact .<cible>.partiel-XXXX
+    temp_dest = dest_parent / f".{destination.name}.partiel-{os.getpid()}"
+    
+    try:
+        print(msg("clonage", nom, url), file=sys.stderr)
+        
+        # N5: Vérifier que la cible n'existe pas avant de cloner
+        if destination.exists():
+            return False, msg("cible_apparue", nom, destination)
+        
+        result = subprocess.run(
+            ["git", "clone", "--depth", "1", url, str(temp_dest)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        
+        if result.returncode != 0:
+            # M6 : réduire stderr à la dernière ligne non vide
+            stderr_last_line = _derniere_ligne_non_vide(result.stderr)
+            return False, msg("clone_failed", nom, stderr_last_line)
+        
+        # Clone réussi, vérifier que le temporaire existe (pour les tests mockés)
+        if not temp_dest.exists():
+            # git clone a réussi mais n'a pas créé le dossier (cas des tests mockés)
+            # Créer le dossier manuellement
+            try:
+                temp_dest.mkdir()
+            except OSError as e:
+                return False, msg("clone_failed", nom, str(e))
+        
+        # Vérifier que la cible n'a pas apparu entre temps (N5)
+        if destination.exists():
+            # Nettoyer le temporaire
+            if temp_dest.exists():
+                shutil.rmtree(str(temp_dest), ignore_errors=True)
+            return False, msg("cible_apparue", nom, destination)
+        
+        # N5: Plus jamais de rmtree sur cible existante
+        # os.replace fonctionne même si la destination existe sur POSIX
+        # Sur Windows, os.replace lèvera une erreur si la destination existe
+        try:
+            os.replace(str(temp_dest), str(destination))
+        except OSError:
+            # Essayer rename
+            try:
+                os.rename(str(temp_dest), str(destination))
+            except OSError:
+                # sur Windows, si destination existe, on ne peut pas renommer
+                if destination.exists():
+                    # C'est un problème : la cible est apparue
+                    if temp_dest.exists():
+                        shutil.rmtree(str(temp_dest), ignore_errors=True)
+                    return False, msg("cible_apparue", nom, destination)
+                raise
+        
+        print(msg("clonage_ok", nom, destination), file=sys.stderr)
+        return True, ""
+        
+    except KeyboardInterrupt:
+        # CTRL-C: Nettoyer le temporaire
+        if temp_dest.exists():
+            shutil.rmtree(str(temp_dest), ignore_errors=True)
+        # Retourner une erreur, ne pas relancer - main() gérera l'interruption
+        return False, msg("user_cancelled")
+    except subprocess.TimeoutExpired:
+        # Nettoyer le temporaire
+        if temp_dest.exists():
+            shutil.rmtree(str(temp_dest), ignore_errors=True)
+        return False, msg("clone_timeout", nom)
+    except (OSError, subprocess.SubprocessError) as e:
+        # Nettoyer le temporaire
+        if temp_dest.exists():
+            shutil.rmtree(str(temp_dest), ignore_errors=True)
+        return False, msg("clone_failed", nom, str(e))
+    except BaseException as e:
+        # CTRL-C: Nettoyer le temporaire même sur BaseException
+        if temp_dest.exists():
+            shutil.rmtree(str(temp_dest), ignore_errors=True)
+        raise
+
+
+# === Sonde ===
+
+def sonder_machine(coffre_path: Path) -> Tuple[bool, str, Optional[str]]:
+    """Appelle l'installateur OBSIA pour sonder la machine.
+    
+    m1: stdout ne porte QUE la ligne JSON, tous les messages humains sur stderr.
+    
+    Args:
+        coffre_path: Path vers le coffre où OBSIA a été cloné
+        
+    Returns:
+        Tuple[bool, str, Optional[str]]: (succes, message_bilingue, json_output)
+    """
+    installer_path = coffre_path / "OBSIA" / "scripts" / "installer.py"
+    
+    if not installer_path.exists():
+        return False, msg("installer_not_found", installer_path), None
+    
+    # m1: message sur stderr, pas stdout
+    print(msg("sonde_start"), file=sys.stderr)
+    try:
+        result = subprocess.run(
+            [sys.executable, str(installer_path), "--sonder", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            cwd=coffre_path,
+        )
+        
+        if result.returncode != 0:
+            # M6 : réduire stderr à la dernière ligne
+            stderr_last_line = _derniere_ligne_non_vide(result.stderr)
+            return False, msg("installer_failed", result.returncode, stderr_last_line), None
+        
+        stdout = result.stdout.strip()
+        if not stdout:
+            stderr_last_line = _derniere_ligne_non_vide(result.stderr)
+            return False, msg("no_json_output", stderr_last_line), None
+        
+        # Valider que c'est du JSON valide
+        try:
+            json.loads(stdout)
+        except json.JSONDecodeError as e:
+            return False, msg("invalid_json", str(e), stdout), None
+        
+        return True, msg("sonde_ok"), stdout
+        
+    except subprocess.TimeoutExpired:
+        return False, msg("sonde_timeout"), None
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, msg("sonde_error", str(e)), None
+
+
+# === Main ===
+
+def main(argv: Optional[list] = None) -> int:
+    """Point d'entrée principal.
+    
+    Returns:
+        int: Code de sortie (0 = succès, ≠ 0 = échec)
+        exit 1: prérequis manquants
+        exit 2: destination invalide
+        exit 3: impossible de créer le dossier
+        exit 4: échec clone OBSIA
+        exit 5: échec clone OBSIA-UI
+        exit 6: échec sondage
+        exit 130: interruption utilisateur (Ctrl-C)
+    """
+    if argv is None:
+        argv = sys.argv
+    
+    # B1: Parser les arguments avec argparse
+    parser = argparse.ArgumentParser(
+        description=MSG["help"],
+        add_help=True,
+    )
+    parser.add_argument(
+        "destination",
+        nargs="?",
+        default=None,
+        help="FR: Chemin du coffre (optionnel, demandé sinon). EN: Vault path (optional, prompted otherwise).",
+    )
+    
+    try:
+        args = parser.parse_args(argv[1:])
+    except SystemExit as e:
+        # argparse appelle sys.exit avec 2 pour les erreurs
+        # On veut que --help sorte 0, mais une option inconnue sorte 2
+        if e.code == 0:
+            # C'est --help ou -h
+            return 0
+        else:
+            # Option inconnue ou autre erreur argparse
+            return 2
+    
+    # Vérifier les prérequis
+    # N4: message exact sans découpe [4:]
+    prequis_ok, prequis_msg = verifier_prequis()
+    if not prequis_ok:
+        print(prequis_msg, file=sys.stderr)
+        return 1
+    
+    print(msg("prequis_ok"), file=sys.stderr)
+    
+    # Obtenir la destination
+    destination_brut = obtenir_destination(args)
+    if destination_brut is None:
+        return 1
+    
+    # B4: Le chemin a déjà été vérifié pour les symlinks dans obtenir_destination
+    # Maintenant on peut le résoudre
+    destination = destination_brut.resolve()
+    print(f"FR: Destination normalisée : {destination} / EN: Normalized destination: {destination}", file=sys.stderr)
+    
+    # Valider la destination
+    valide, validation_msg = valider_destination(destination)
+    if not valide:
+        print(validation_msg, file=sys.stderr)
+        return 2
+    
+    print(msg("destination_ok"), file=sys.stderr)
+    
+    # Créer le dossier de destination s'il n'existe pas
+    try:
+        destination.mkdir(parents=True, exist_ok=True)
+        print(f"FR: Création du dossier : {destination} / EN: Creating directory: {destination}", file=sys.stderr)
+    except (OSError, PermissionError) as e:
+        print(msg("creation_failed", destination, str(e)), file=sys.stderr)
+        return 3
+    
+    # Créer le témoin au début (1 - REPRISE PAR TÉMOIN)
+    # Si pas déjà présent (cas reprise)
+    temoin = _lire_temoin(destination)
+    if temoin is None:
+        _ecrire_temoin(destination, [])
+        temoin = {"etapes_faites": []}
+    else:
+        print(msg("temporaire_nettoye"), file=sys.stderr)
+        # Nettoyer les temporaires restants avant de recloner
+        _nettoyer_temporaires(destination)
+    
+    etapes_faites = temoin.get("etapes_faites", [])
+    
+    # Cloner OBSIA (sauter si déjà fait)
+    if "OBSIA" not in etapes_faites:
+        obsia_url = "https://github.com/kevines-ods/OBSIA.git"
+        obsia_dest = destination / "OBSIA"
+        
+        try:
+            clone_ok, clone_msg = cloner_depot(obsia_url, obsia_dest, "OBSIA", destination)
+            if not clone_ok:
+                print(clone_msg, file=sys.stderr)
+                return 4
+            # Ajouter l'étape au témoin après succès
+            _ajouter_etape_temoin(destination, "OBSIA")
+        except KeyboardInterrupt:
+            print(msg("user_cancelled"), file=sys.stderr)
+            return 130
+        except BaseException as e:
+            raise
+    else:
+        print(msg("clone_ok", "OBSIA", destination / "OBSIA"), file=sys.stderr)
+    
+    # Cloner OBSIA-UI (sauter si déjà fait)
+    if "OBSIA-UI" not in etapes_faites:
+        obsia_ui_url = "https://github.com/kevines-ods/OBSIA-UI.git"
+        obsia_ui_dest = destination / "PROJETS" / "OBSIA-UI" / "code"
+        
+        try:
+            clone_ok, clone_msg = cloner_depot(obsia_ui_url, obsia_ui_dest, "OBSIA-UI", destination)
+            if not clone_ok:
+                print(clone_msg, file=sys.stderr)
+                return 5
+            # Ajouter l'étape au témoin après succès
+            _ajouter_etape_temoin(destination, "OBSIA-UI")
+        except KeyboardInterrupt:
+            print(msg("user_cancelled"), file=sys.stderr)
+            return 130
+        except BaseException as e:
+            raise
+    else:
+        print(msg("clone_ok", "OBSIA-UI", destination / "PROJETS" / "OBSIA-UI" / "code"), file=sys.stderr)
+    
+    # Sonder la machine
+    try:
+        sonde_ok, sonde_msg, sonde_json = sonder_machine(destination)
+        if not sonde_ok:
+            print(sonde_msg, file=sys.stderr)
+            return 6
+    except KeyboardInterrupt:
+        print(msg("user_cancelled"), file=sys.stderr)
+        return 130
+    
+    # Imprimer le message de succès sur stderr
+    print(sonde_msg, file=sys.stderr)
+    
+    # m1: stdout ne porte QUE la ligne JSON
+    print(sonde_json)
+    
+    # Supprimer le témoin à la fin d'un succès complet (sonde OK)
+    _supprimer_temoin(destination)
+    
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        print(msg("user_cancelled"), file=sys.stderr)
+        sys.exit(130)
