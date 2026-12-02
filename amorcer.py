@@ -28,6 +28,9 @@ import subprocess
 import json
 import tempfile
 import shutil
+import tarfile
+import zipfile
+import outils
 from pathlib import Path
 from typing import Optional, Tuple, List
 
@@ -126,12 +129,27 @@ MSG = {
                            "Resume impossible: content incompatible with witness."),
     "temporaire_nettoye": ("Nettoyage des fichiers temporaires en cours...",
                            "Cleaning up temporary files..."),
+    "outil_installe": ("{} {} installé dans {}",
+                       "{} {} installed in {}"),
+    "outil_deja_present": ("{} {} déjà présent dans {}",
+                           "{} {} already present in {}"),
+    "outils_ok": ("outils déjà installés (étape « outils » du témoin).",
+                  "tools already installed (witness « outils » step)."),
+    "outils_empreinte": ("Empreinte SHA-256 invalide pour {} {} : attendu {}, obtenu {} "
+                         "(téléchargement supprimé). Relancez l'amorçage.",
+                         "Invalid SHA-256 digest for {} {}: expected {}, got {} "
+                         "(download removed). Re-run the bootstrap."),
+    "outils_invalide": ("Installation de {} {} impossible : {}",
+                        "Cannot install {} {}: {}"),
+    "outils_plateforme": ("Plateforme non supportée pour l'installation des outils : {}",
+                          "Platform not supported for tool installation: {}"),
 }
 
 
 # Messages d'information : affichés sans le préfixe d'erreur.
 MSG_INFO = {"help", "prequis_ok", "destination_ok", "clone_ok", "clonage",
             "clonage_ok", "sonde_start", "sonde_ok", "temporaire_nettoye",
+            "outil_installe", "outil_deja_present", "outils_ok",
             "aide_git_windows", "aide_git_linux",
             "aide_python_windows", "aide_python_linux"}
 
@@ -695,6 +713,46 @@ def sonder_machine(coffre_path: Path) -> Tuple[bool, str, Optional[str]]:
         return False, msg("sonde_error", str(e)), None
 
 
+def installer_outils(versions_path: Path) -> Tuple[bool, Optional[str]]:
+    """FR: Installe sops puis age depuis ``versions.json`` dans le dossier des outils, HORS du coffre.
+
+    EN: Installe sops puis age depuis ``versions.json`` dans le dossier des outils, HORS du coffre.
+
+    Un message FR/EN par outil est émis sur stderr. En cas d'échec (réseau,
+    empreinte, membre), renvoie (False, message) — le témoin est conservé par
+    l'appelant pour permettre la reprise.
+
+    Args:
+        versions_path: Chemin vers ``versions.json``.
+
+    Returns:
+        (ok, message). Si ``ok`` est False, ``message`` nomme l'échec.
+    """
+    versions = json.loads(versions_path.read_text(encoding="utf-8"))
+    try:
+        plat = outils.plateforme()
+    except outils.OutilNonSupporte as e:
+        return False, msg("outils_plateforme", e.plateforme)
+    dossier = outils.dossier_outils()
+    for nom in ("sops", "age"):
+        spec = versions[nom]
+        version = spec["version"]
+        entree = spec[plat]
+        try:
+            resultat = outils.installer_outil(nom, entree, dossier)
+        except outils.EmpreinteInvalide as e:
+            return False, msg("outils_empreinte", nom, version, e.attendu, e.obtenu)
+        except (outils.MembreInvalide, tarfile.TarError, zipfile.BadZipFile, OSError) as e:
+            # Réseau (URLError/socket.timeout/ConnectionError ⊂ OSError),
+            # archive corrompue (tarfile/zipfile), I/O (OSError), membre invalide.
+            return False, msg("outils_invalide", nom, version, str(e))
+        if resultat == "deja-present":
+            print(msg("outil_deja_present", nom, version, str(dossier)), file=sys.stderr)
+        else:
+            print(msg("outil_installe", nom, version, str(dossier)), file=sys.stderr)
+    return True, None
+
+
 # === Main ===
 
 def main(argv: Optional[list] = None) -> int:
@@ -708,6 +766,7 @@ def main(argv: Optional[list] = None) -> int:
         exit 4: échec clone OBSIA
         exit 5: échec clone OBSIA-UI
         exit 6: échec sondage
+        exit 7: échec installation des outils (sops/age) — réseau ou empreinte
         exit 130: interruption utilisateur (Ctrl-C)
     """
     if argv is None:
@@ -824,7 +883,26 @@ def main(argv: Optional[list] = None) -> int:
             raise
     else:
         print(msg("clone_ok", "OBSIA-UI", destination / "PROJETS" / "OBSIA-UI" / "code"), file=sys.stderr)
-    
+
+    # T1.3a — Installer les outils épinglés (sops, age) HORS du coffre.
+    # APRÈS les deux clones, AVANT la sonde. Échec réseau/empreinte → exit 7,
+    # témoin conservé (la relance reprendra).
+    if "outils" not in etapes_faites:
+        versions_path = Path(__file__).resolve().parent / "versions.json"
+        try:
+            ok_outils, err_outils = installer_outils(versions_path)
+            if not ok_outils:
+                print(err_outils, file=sys.stderr)
+                return 7
+            _ajouter_etape_temoin(destination, "outils")
+        except KeyboardInterrupt:
+            print(msg("user_cancelled"), file=sys.stderr)
+            return 130
+        except BaseException:
+            raise
+    else:
+        print(msg("outils_ok"), file=sys.stderr)
+
     # Sonder la machine
     try:
         sonde_ok, sonde_msg, sonde_json = sonder_machine(destination)

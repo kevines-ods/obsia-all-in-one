@@ -7,6 +7,7 @@ Les clones sont simulés par des dépôts git locaux (pas de réseau).
 
 import os
 import sys
+import json
 import subprocess
 import tempfile
 import shutil
@@ -384,7 +385,8 @@ class TestIntegration(unittest.TestCase):
                         # Passer des arguments explicites pour éviter sys.argv
                         with contextlib.redirect_stdout(f_out):
                             with contextlib.redirect_stderr(f_err):
-                                result = main_func(['amorcer.py'])
+                                with mock.patch("amorcer.installer_outils", return_value=(True, None)):
+                                    result = main_func(['amorcer.py'])
                         
                         self.assertEqual(result, 0)
                         output = f_out.getvalue() + f_err.getvalue()
@@ -393,6 +395,67 @@ class TestIntegration(unittest.TestCase):
                         self.assertIn("Sondage terminé", f_err.getvalue())
                         # Le JSON est sur stdout
                         self.assertIn('{"test": "ok"}', f_out.getvalue())
+
+
+    def test_main_outils_succes(self):
+        """Test : main installe les outils (mockés) puis réussit.
+
+        Le témoin enregistre l'étape « outils » comme les clones (OBSIA, OBSIA-UI),
+        dans le même ordre ; installer_outils est appelé une fois (il parcourt
+        sops puis age en interne).
+        """
+        from amorcer import main as main_func
+        from io import StringIO
+        import contextlib
+
+        dest = Path(self.temp_dir) / "coffre_outils_ok"
+
+        with mock.patch("builtins.input", return_value=str(dest)):
+            with mock.patch("amorcer.verifier_prequis", return_value=(True, "")):
+                with mock.patch("amorcer.cloner_depot", return_value=(True, "cloné")):
+                    with mock.patch("amorcer.installer_outils", return_value=(True, None)) as mock_outils:
+                        with mock.patch("amorcer._ajouter_etape_temoin") as mock_add:
+                            with mock.patch("amorcer.sonder_machine", return_value=(True, "ok", '{"t": 1}')):
+                                f_err = StringIO()
+                                with contextlib.redirect_stdout(StringIO()):
+                                    with contextlib.redirect_stderr(f_err):
+                                        result = main_func(['amorcer.py'])
+
+        self.assertEqual(result, 0)
+        self.assertEqual(mock_outils.call_count, 1)
+        # Étapes enregistrées dans le témoin, dans l'ordre (clones puis outils).
+        etapes = [c.args[1] for c in mock_add.call_args_list if len(c.args) >= 2]
+        self.assertEqual(etapes, ["OBSIA", "OBSIA-UI", "outils"])
+
+    def test_main_outils_empreinte_invalide(self):
+        """Test : échec d'empreinte → exit 7, témoin conservé pour la reprise.
+
+        Le témoin existe toujours (non supprimé) et ne marque PAS l'étape « outils »
+        (la relance reprendra au bon endroit) ; les clones réussis y sont présents.
+        """
+        from amorcer import main as main_func
+        from io import StringIO
+        import contextlib
+
+        dest = Path(self.temp_dir) / "coffre_outils_ko"
+
+        with mock.patch("builtins.input", return_value=str(dest)):
+            with mock.patch("amorcer.verifier_prequis", return_value=(True, "")):
+                with mock.patch("amorcer.cloner_depot", return_value=(True, "cloné")):
+                    with mock.patch("amorcer.installer_outils",
+                                    return_value=(False, "FR/EN: Empreinte SHA-256 invalide pour sops.")):
+                        with mock.patch("amorcer.sonder_machine", return_value=(True, "ok", '{}')):
+                            f_err = StringIO()
+                            with contextlib.redirect_stdout(StringIO()):
+                                with contextlib.redirect_stderr(f_err):
+                                    result = main_func(['amorcer.py'])
+
+        self.assertEqual(result, 7)
+        # Le témoin est conservé (non supprimé) et ne marque pas « outils ».
+        self.assertTrue((dest / ".amorcage.json").is_file())
+        temoin = json.loads((dest / ".amorcage.json").read_text(encoding="utf-8"))
+        self.assertEqual(temoin["etapes_faites"], ["OBSIA", "OBSIA-UI"])
+        self.assertNotIn("outils", temoin["etapes_faites"])
 
 
 if __name__ == "__main__":
