@@ -764,7 +764,7 @@ LIBELLES_SECRETS = {
 ETATS_SECRETS = {"cree": ("créé", "created"), "deja-present": ("déjà présent", "already present")}
 
 
-def preparer_secrets() -> Tuple[bool, Optional[str]]:
+def preparer_secrets(coffre: Path) -> Tuple[bool, Optional[str]]:
     """FR/EN: clé age, règles sops, secrets chiffrés et réglages, HORS du coffre.
 
     Rien d'existant n'est écrasé. Un message FR/EN par élément sur stderr, sans
@@ -772,7 +772,7 @@ def preparer_secrets() -> Tuple[bool, Optional[str]]:
     """
     config = magasin_secrets.dossier_config()
     try:
-        etat = magasin_secrets.preparer(config, outils.dossier_outils())
+        etat = magasin_secrets.preparer(config, outils.dossier_outils(), coffre)
     except (magasin_secrets.SecretsError, OSError) as e:
         return False, msg("secrets_echec", str(e))
     for cle, valeur in etat.items():
@@ -933,7 +933,7 @@ def main(argv: Optional[list] = None) -> int:
     # T1.4 — Clé age, règles sops, secrets chiffrés et réglages, HORS du coffre.
     # Toujours rejoué : rien d'existant n'est écrasé. Échec → exit 8, témoin conservé.
     try:
-        ok_secrets, err_secrets = preparer_secrets()
+        ok_secrets, err_secrets = preparer_secrets(destination)
         if not ok_secrets:
             print(err_secrets, file=sys.stderr)
             return 8

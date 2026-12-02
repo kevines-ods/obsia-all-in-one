@@ -20,6 +20,7 @@ Bibliothèque standard + les binaires sops/age installés par ``outils.py``.
 """
 import os
 import secrets
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -30,7 +31,9 @@ TEMOIN_DU_SERVICE = "OBSIA_FICHIER_DE_SERVICE"
 VARIABLE_JETON = "OBSIA_UI_TOKEN"
 
 # Réglages non secrets écrits dans obsia-ui.env (jamais de jeton ni de clé).
-REGLAGES = {"OBSIA_UI_HOTE": "127.0.0.1", "OBSIA_UI_PORT": "8765"}
+# Les noms sont ceux que lit OBSIA-UI (obsia_ui/config.py) ; la CI le vérifie
+# sur le dépôt cloné. OBSIA_VAULT_PATH, obligatoire, est ajouté par ecrire_env.
+REGLAGES = {"OBSIA_UI_HOST": "127.0.0.1", "OBSIA_UI_PORT": "8080"}
 
 
 class SecretsError(Exception):
@@ -183,20 +186,26 @@ def _chiffrer(config: Path, dossier_outils: Path, nom: str, valeurs: Dict[str, s
     return "cree"
 
 
-def ecrire_env(config: Path) -> str:
-    """FR/EN: écrit ``obsia-ui.env`` (réglages NON secrets) seulement s'il n'existe pas."""
+def ecrire_env(config: Path, coffre: Path) -> str:
+    """FR/EN: écrit ``obsia-ui.env`` (réglages NON secrets) seulement s'il n'existe pas.
+
+    Les valeurs sont entre guillemets shell (``shlex.quote``) : le chemin du
+    coffre peut porter espaces et accents, et le fichier est aussi sourcé par
+    le lanceur bash.
+    """
     env = Path(config) / "obsia" / "obsia-ui.env"
     if env.exists():
         return "deja-present"
     env.parent.mkdir(parents=True, exist_ok=True)
     lignes = ["# Réglages d'OBSIA-UI — aucun secret ici (jeton et clés : fichiers sops).",
               "# OBSIA-UI settings — no secret here (token and keys: sops files)."]
-    lignes += [f"{nom}={valeur}" for nom, valeur in REGLAGES.items()]
+    reglages = dict(REGLAGES, OBSIA_VAULT_PATH=str(Path(coffre)))
+    lignes += [f"{nom}={shlex.quote(valeur)}" for nom, valeur in reglages.items()]
     _ecrire_atomique(env, ("\n".join(lignes) + "\n").encode("utf-8"))
     return "cree"
 
 
-def preparer(config: Path, dossier_outils: Path) -> Dict[str, str]:
+def preparer(config: Path, dossier_outils: Path, coffre: Path) -> Dict[str, str]:
     """FR/EN: clé age → règles → secrets commun et service → réglages.
 
     Renvoie l'état de chaque élément (« cree » / « deja-present »), jamais une valeur.
@@ -209,5 +218,5 @@ def preparer(config: Path, dossier_outils: Path) -> Dict[str, str]:
                                        {VARIABLE_JETON: secrets.token_urlsafe(32)})
     etat["secrets_service"] = _chiffrer(config, dossier_outils, f"{NOM_SERVICE}.secrets.enc.yaml",
                                         {TEMOIN_DU_SERVICE: NOM_SERVICE})
-    etat["reglages"] = ecrire_env(config)
+    etat["reglages"] = ecrire_env(config, coffre)
     return etat

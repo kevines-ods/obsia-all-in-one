@@ -57,7 +57,7 @@ class EnvTests(unittest.TestCase):
     def test_env_sans_secret_et_jamais_ecrase(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = Path(tmp)
-            self.assertEqual(magasin_secrets.ecrire_env(cfg), "cree")
+            self.assertEqual(magasin_secrets.ecrire_env(cfg, Path("/coffre d'essai é")), "cree")
             env = cfg / "obsia" / "obsia-ui.env"
             noms = [l.split("=", 1)[0] for l in env.read_text(encoding="utf-8").splitlines()
                     if l and not l.startswith("#")]
@@ -65,8 +65,17 @@ class EnvTests(unittest.TestCase):
             for nom in noms:
                 for interdit in ("TOKEN", "KEY", "CLE", "SECRET"):
                     self.assertNotIn(interdit, nom.upper())
+            import shlex
+            valeurs = {}
+            for ligne in env.read_text(encoding="utf-8").splitlines():
+                if ligne and not ligne.startswith("#"):
+                    nom, brut = ligne.split("=", 1)
+                    valeurs[nom] = shlex.split(brut)[0]
+            self.assertEqual(valeurs["OBSIA_VAULT_PATH"], str(Path("/coffre d'essai é")))
+            self.assertEqual(valeurs["OBSIA_UI_HOST"], "127.0.0.1")
+            self.assertEqual(valeurs["OBSIA_UI_PORT"], "8080")
             env.write_text("# réglage de la personne\n", encoding="utf-8")
-            self.assertEqual(magasin_secrets.ecrire_env(cfg), "deja-present")
+            self.assertEqual(magasin_secrets.ecrire_env(cfg, Path("/coffre d'essai é")), "deja-present")
             self.assertEqual(env.read_text(encoding="utf-8"), "# réglage de la personne\n")
 
 
@@ -150,7 +159,7 @@ class MagasinReelTests(unittest.TestCase):
     def _preparer(self):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            resultat = magasin_secrets.preparer(self.cfg, self._bin)
+            resultat = magasin_secrets.preparer(self.cfg, self._bin, self.cfg / "coffre é")
         return resultat, out.getvalue() + err.getvalue()
 
     def _jeton(self) -> str:
