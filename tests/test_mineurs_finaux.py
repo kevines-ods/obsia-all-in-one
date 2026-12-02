@@ -1,5 +1,9 @@
 """T1.2 — mineurs de la 3e relecture (N6, N7, N9) + T1.2ter messages qui guident."""
 
+# Garde-fou : configuration et données de la machine redirigées (voir garde_environnement).
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import garde_environnement  # noqa: E402,F401
 import shutil
 import subprocess
 import sys

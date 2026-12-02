@@ -1,3 +1,7 @@
+# Garde-fou : configuration et données de la machine redirigées (voir garde_environnement).
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import garde_environnement  # noqa: E402,F401
 #!/usr/bin/env python3
 """Tests unitaires pour amorcer.py — T1.2.
 
@@ -385,7 +389,7 @@ class TestIntegration(unittest.TestCase):
                         # Passer des arguments explicites pour éviter sys.argv
                         with contextlib.redirect_stdout(f_out):
                             with contextlib.redirect_stderr(f_err):
-                                with mock.patch("amorcer.installer_outils", return_value=(True, None)):
+                                with mock.patch("amorcer.installer_outils", return_value=(True, None)), mock.patch("amorcer.preparer_secrets", return_value=(True, None)):
                                     result = main_func(['amorcer.py'])
                         
                         self.assertEqual(result, 0)
@@ -413,7 +417,7 @@ class TestIntegration(unittest.TestCase):
         with mock.patch("builtins.input", return_value=str(dest)):
             with mock.patch("amorcer.verifier_prequis", return_value=(True, "")):
                 with mock.patch("amorcer.cloner_depot", return_value=(True, "cloné")):
-                    with mock.patch("amorcer.installer_outils", return_value=(True, None)) as mock_outils:
+                    with mock.patch("amorcer.installer_outils", return_value=(True, None)) as mock_outils, mock.patch("amorcer.preparer_secrets", return_value=(True, None)):
                         with mock.patch("amorcer._ajouter_etape_temoin") as mock_add:
                             with mock.patch("amorcer.sonder_machine", return_value=(True, "ok", '{"t": 1}')):
                                 f_err = StringIO()
@@ -423,9 +427,47 @@ class TestIntegration(unittest.TestCase):
 
         self.assertEqual(result, 0)
         self.assertEqual(mock_outils.call_count, 1)
-        # Étapes enregistrées dans le témoin, dans l'ordre (clones puis outils).
+        # Étapes enregistrées dans le témoin, dans l'ordre (clones, outils, secrets).
         etapes = [c.args[1] for c in mock_add.call_args_list if len(c.args) >= 2]
-        self.assertEqual(etapes, ["OBSIA", "OBSIA-UI", "outils"])
+        self.assertEqual(etapes, ["OBSIA", "OBSIA-UI", "outils", "secrets"])
+
+    def test_main_secrets_echec_exit_8(self):
+        """Échec de préparation des secrets → exit 8, sans l'étape « secrets »."""
+        from amorcer import main as main_func
+        from io import StringIO
+        import contextlib
+
+        dest = Path(self.temp_dir) / "coffre_secrets_ko"
+        with mock.patch("builtins.input", return_value=str(dest)), \
+             mock.patch("amorcer.verifier_prequis", return_value=(True, "")), \
+             mock.patch("amorcer.cloner_depot", return_value=(True, "cloné")), \
+             mock.patch("amorcer.installer_outils", return_value=(True, None)), \
+             mock.patch("amorcer.preparer_secrets", return_value=(False, "ERREUR / ERROR : test")), \
+             mock.patch("amorcer._ajouter_etape_temoin") as mock_add, \
+             mock.patch("amorcer.sonder_machine") as mock_sonde:
+            with contextlib.redirect_stdout(StringIO()), contextlib.redirect_stderr(StringIO()):
+                result = main_func(['amorcer.py'])
+        self.assertEqual(result, 8)
+        mock_sonde.assert_not_called()
+        etapes = [c.args[1] for c in mock_add.call_args_list if len(c.args) >= 2]
+        self.assertNotIn("secrets", etapes)
+
+    def test_preparer_secrets_n_affiche_aucune_valeur(self):
+        """preparer_secrets ne rapporte que des états, jamais de valeur."""
+        import amorcer
+        from io import StringIO
+        import contextlib
+
+        etat = {"cle_age": "cree", "regles": "cree", "secrets_commun": "cree",
+                "secrets_service": "deja-present", "reglages": "cree"}
+        err = StringIO()
+        with mock.patch("amorcer.magasin_secrets.preparer", return_value=etat), \
+             contextlib.redirect_stderr(err):
+            ok, message = amorcer.preparer_secrets()
+        self.assertTrue(ok)
+        self.assertIsNone(message)
+        self.assertIn("secrets communs : créé", err.getvalue())
+        self.assertIn("déjà présent", err.getvalue())
 
     def test_main_outils_empreinte_invalide(self):
         """Test : échec d'empreinte → exit 7, témoin conservé pour la reprise.

@@ -30,6 +30,7 @@ import tempfile
 import shutil
 import tarfile
 import zipfile
+import magasin_secrets
 import outils
 from pathlib import Path
 from typing import Optional, Tuple, List
@@ -139,6 +140,8 @@ MSG = {
                          "(download removed). Re-run the bootstrap."),
     "outils_invalide": ("Installation de {} {} impossible : {}",
                         "Cannot install {} {}: {}"),
+    "secrets_echec": ("Préparation des secrets impossible : {}",
+                      "Could not prepare secrets: {}"),
     "outils_plateforme": ("Plateforme non supportée pour l'installation des outils : {}",
                           "Platform not supported for tool installation: {}"),
 }
@@ -751,6 +754,34 @@ def installer_outils(versions_path: Path) -> Tuple[bool, Optional[str]]:
     return True, None
 
 
+LIBELLES_SECRETS = {
+    "cle_age": ("clé age", "age key"),
+    "regles": ("règles sops", "sops rules"),
+    "secrets_commun": ("secrets communs", "shared secrets"),
+    "secrets_service": ("secrets du service", "service secrets"),
+    "reglages": ("réglages", "settings"),
+}
+ETATS_SECRETS = {"cree": ("créé", "created"), "deja-present": ("déjà présent", "already present")}
+
+
+def preparer_secrets() -> Tuple[bool, Optional[str]]:
+    """FR/EN: clé age, règles sops, secrets chiffrés et réglages, HORS du coffre.
+
+    Rien d'existant n'est écrasé. Un message FR/EN par élément sur stderr, sans
+    jamais de valeur secrète. En cas d'échec, renvoie (False, message).
+    """
+    config = magasin_secrets.dossier_config()
+    try:
+        etat = magasin_secrets.preparer(config, outils.dossier_outils())
+    except (magasin_secrets.SecretsError, OSError) as e:
+        return False, msg("secrets_echec", str(e))
+    for cle, valeur in etat.items():
+        fr, en = LIBELLES_SECRETS[cle]
+        efr, een = ETATS_SECRETS[valeur]
+        print(f"{fr} : {efr} ({config}) — {en}: {een} ({config})", file=sys.stderr)
+    return True, None
+
+
 # === Main ===
 
 def main(argv: Optional[list] = None) -> int:
@@ -765,6 +796,7 @@ def main(argv: Optional[list] = None) -> int:
         exit 5: échec clone OBSIA-UI
         exit 6: échec sondage
         exit 7: échec installation des outils (sops/age) — réseau ou empreinte
+        exit 8: échec de préparation des secrets (clé age, sops)
         exit 130: interruption utilisateur (Ctrl-C)
     """
     if argv is None:
@@ -894,6 +926,19 @@ def main(argv: Optional[list] = None) -> int:
             return 7
         if "outils" not in etapes_faites:
             _ajouter_etape_temoin(destination, "outils")
+    except KeyboardInterrupt:
+        print(msg("user_cancelled"), file=sys.stderr)
+        return 130
+
+    # T1.4 — Clé age, règles sops, secrets chiffrés et réglages, HORS du coffre.
+    # Toujours rejoué : rien d'existant n'est écrasé. Échec → exit 8, témoin conservé.
+    try:
+        ok_secrets, err_secrets = preparer_secrets()
+        if not ok_secrets:
+            print(err_secrets, file=sys.stderr)
+            return 8
+        if "secrets" not in etapes_faites:
+            _ajouter_etape_temoin(destination, "secrets")
     except KeyboardInterrupt:
         print(msg("user_cancelled"), file=sys.stderr)
         return 130

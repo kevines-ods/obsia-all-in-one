@@ -1,3 +1,7 @@
+# Garde-fou : configuration et données de la machine redirigées (voir garde_environnement).
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import garde_environnement  # noqa: E402,F401
 #!/usr/bin/env python3
 """Tests pour les corrections T1.2 — B1, B4, M1, M2, M3, M5, M6, m1, m3.
 
