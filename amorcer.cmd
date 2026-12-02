@@ -1,5 +1,6 @@
 @echo off
 setlocal
+chcp 65001 >nul
 where py >nul 2>nul
 if errorlevel 1 (
   echo ERREUR / ERROR : Python 3 est requis mais n'est pas disponible. — Python 3 is required but is not available.
