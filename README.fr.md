@@ -26,6 +26,12 @@ cd obsia-all-in-one
 py -3 amorcer.py
 ```
 
+**Sans git ?**
+
+Téléchargez le ZIP (bouton Code → Download ZIP sur la page GitHub),
+extrayez-le, et double-cliquez sur `amorcer.cmd`. L'amorceur vous dit alors
+comment installer git (git reste requis pour cloner OBSIA).
+
 ## Ce que vous obtenez
 
 Un formulaire jetable, pour un utilisateur, sur localhost. Vous le remplissez,
