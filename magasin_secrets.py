@@ -67,6 +67,31 @@ def _temporaire(cible: Path) -> Path:
     return cible.parent / f".{cible.name}.partiel-{os.getpid()}"
 
 
+def _placer_sans_ecraser(tmp: Path, cible: Path) -> None:
+    """FR/EN: met ``tmp`` à la place de ``cible`` seulement si ``cible`` n'existe pas.
+
+    Un test ``exists()`` suivi d'un remplacement laisserait une fenêtre où un
+    second amorçage concurrent écraserait la clé ou les secrets du premier.
+    ``os.link`` échoue atomiquement si la cible existe ; à défaut de liens
+    (système de fichiers qui n'en a pas), la cible est réservée par
+    ``O_CREAT | O_EXCL`` puis remplie.
+    """
+    try:
+        os.link(tmp, cible)
+    except FileExistsError:
+        raise SecretsError(f"Le fichier existe déjà, il n'est pas écrasé : {cible}",
+                           f"The file already exists and is not overwritten: {cible}")
+    except OSError:
+        try:
+            fd = os.open(cible, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        except FileExistsError:
+            raise SecretsError(f"Le fichier existe déjà, il n'est pas écrasé : {cible}",
+                               f"The file already exists and is not overwritten: {cible}")
+        with os.fdopen(fd, "wb") as f:
+            f.write(tmp.read_bytes())
+    tmp.unlink()
+
+
 def _cle_publique(cle: Path) -> str:
     for ligne in cle.read_text(encoding="utf-8").splitlines():
         if ligne.startswith("# public key: "):
@@ -88,12 +113,12 @@ def cle_age(config: Path, dossier_outils: Path) -> (str, str):
         if r.returncode != 0:
             raise SecretsError(f"age-keygen a échoué : {_derniere_ligne(r.stderr)}",
                                f"age-keygen failed: {_derniere_ligne(r.stderr)}")
+        # age-keygen crée lui-même le fichier en 0600 (O_EXCL) : aucune fenêtre où
+        # la clé serait lisible ; le chmod ne fait que le garantir. Sous Windows,
+        # la clé hérite des droits de %APPDATA%, propre à l'utilisateur.
         if not sys.platform.startswith("win"):
             os.chmod(tmp, 0o600)
-        if cle.exists():
-            raise SecretsError(f"Une clé age est apparue entre-temps : {cle}",
-                               f"An age key appeared meanwhile: {cle}")
-        os.replace(tmp, cle)
+        _placer_sans_ecraser(tmp, cle)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -118,10 +143,7 @@ def _ecrire_atomique(cible: Path, donnees: bytes) -> None:
     try:
         with open(tmp, "wb") as f:
             f.write(donnees)
-        if cible.exists():
-            raise SecretsError(f"Le fichier est apparu entre-temps : {cible}",
-                               f"The file appeared meanwhile: {cible}")
-        os.replace(tmp, cible)
+        _placer_sans_ecraser(tmp, cible)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -149,10 +171,7 @@ def _chiffrer(config: Path, dossier_outils: Path, nom: str, valeurs: Dict[str, s
             erreur = _derniere_ligne(r.stderr.decode("utf-8", "replace"))
             raise SecretsError(f"sops n'a pas pu chiffrer {nom} : {erreur}",
                                f"sops could not encrypt {nom}: {erreur}")
-        if cible.exists():
-            raise SecretsError(f"Le fichier est apparu entre-temps : {cible}",
-                               f"The file appeared meanwhile: {cible}")
-        os.replace(tmp, cible)
+        _placer_sans_ecraser(tmp, cible)
     finally:
         if tmp.exists():
             tmp.unlink()

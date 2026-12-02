@@ -70,6 +70,41 @@ class EnvTests(unittest.TestCase):
             self.assertEqual(env.read_text(encoding="utf-8"), "# réglage de la personne\n")
 
 
+class PlacementTests(unittest.TestCase):
+    def test_ne_remplace_jamais_une_cible_apparue(self):
+        # Course : la cible apparaît entre la génération et le placement.
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "keys.txt").write_text("cle du premier amorcage", encoding="utf-8")
+            (d / "nouvelle").write_text("cle du second", encoding="utf-8")
+            with self.assertRaises(magasin_secrets.SecretsError):
+                magasin_secrets._placer_sans_ecraser(d / "nouvelle", d / "keys.txt")
+            self.assertEqual((d / "keys.txt").read_text(encoding="utf-8"), "cle du premier amorcage")
+
+    def test_repli_sans_liens(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "t").write_bytes(b"chiffre")
+            with mock.patch("magasin_secrets.os.link", side_effect=OSError("pas de liens")):
+                magasin_secrets._placer_sans_ecraser(d / "t", d / "c")
+            self.assertEqual((d / "c").read_bytes(), b"chiffre")
+            self.assertFalse((d / "t").exists())
+            (d / "t").write_bytes(b"autre")
+            with mock.patch("magasin_secrets.os.link", side_effect=OSError("pas de liens")):
+                with self.assertRaises(magasin_secrets.SecretsError):
+                    magasin_secrets._placer_sans_ecraser(d / "t", d / "c")
+            self.assertEqual((d / "c").read_bytes(), b"chiffre")
+
+
+class GardeFouTests(unittest.TestCase):
+    def test_chaque_fichier_de_tests_importe_le_garde_fou(self):
+        # Un test qui oublierait le garde-fou pourrait écrire dans la vraie configuration.
+        dossier = Path(__file__).resolve().parent
+        oublis = [f.name for f in dossier.glob("test_*.py")
+                  if "import garde_environnement" not in f.read_text(encoding="utf-8")]
+        self.assertEqual(oublis, [])
+
+
 class ErreurSopsTests(unittest.TestCase):
     def test_erreur_ne_rapporte_que_la_derniere_ligne(self):
         stderr = "jeton=abcdef\nautre ligne\nerreur finale"
