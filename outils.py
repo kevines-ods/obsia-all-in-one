@@ -121,8 +121,8 @@ def installer_outil(nom: str, entree: Dict, dossier) -> str:
         dossier: Dossier cible des outils (Path ou str).
 
     Returns:
-        "deja-present" si toutes les cibles existent déjà (aucun téléchargement),
-        sinon "installe".
+        "deja-present" si toutes les cibles existent et ont l'empreinte épinglée
+        (aucun téléchargement), sinon "installe".
 
     Raises:
         EmpreinteInvalide: si l'empreinte SHA-256 ne correspond pas.
