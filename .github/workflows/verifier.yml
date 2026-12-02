@@ -169,6 +169,20 @@ jobs:
           "$BIN/sops" --version | grep -q "3.13.3" || { echo "sops 3.13.3 absent de $BIN"; exit 1; }
           "$BIN/age" --version | grep -q "1.4.0" || { echo "age 1.4.0 absent de $BIN"; exit 1; }
           echo "outils : sops 3.13.3 et age 1.4.0 présents dans $BIN"
+          CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
+          for f in sops/age/keys.txt obsia/.sops.yaml obsia/secrets.enc.yaml obsia/obsia-ui.secrets.enc.yaml obsia/obsia-ui.env; do
+            test -f "$CFG/$f" || { echo "$f manquant"; exit 1; }
+          done
+          test "$(stat -c %a "$CFG/sops/age/keys.txt")" = 600 || { echo 'keys.txt pas en 0600'; exit 1; }
+          # Le jeton se déchiffre ; on ne mesure que sa longueur, jamais affichée.
+          n=$(SOPS_AGE_KEY_FILE="$CFG/sops/age/keys.txt" "$BIN/sops" decrypt --extract '["OBSIA_UI_TOKEN"]' "$CFG/obsia/secrets.enc.yaml" | tr -d '\n' | wc -c)
+          test "$n" -eq 43 || { echo "jeton de longueur $n"; exit 1; }
+          avant=$(cd "$CFG" && sha256sum sops/age/keys.txt obsia/*.yaml obsia/.sops.yaml obsia/obsia-ui.env)
+          code3=0; python3 amorcer.py "$OUT/coffre bis" >/dev/null 2>"$OUT/bis.err" || code3=$?
+          test "$code3" -eq 0 || { echo "second amorçage : exit=$code3"; cat "$OUT/bis.err"; exit 1; }
+          apres=$(cd "$CFG" && sha256sum sops/age/keys.txt obsia/*.yaml obsia/.sops.yaml obsia/obsia-ui.env)
+          test "$avant" = "$apres" || { echo 'un second amorçage a modifié la clé ou les secrets'; exit 1; }
+          echo 'secrets : clé age 0600, jeton déchiffrable (43), rien d écrasé au second amorçage'
           echo 'OK — verticale bout en bout (Linux) validée'
 
   windows-bout-en-bout:
@@ -210,6 +224,21 @@ jobs:
           $v = & (Join-Path $bin 'age.exe') --version 2>&1 | Out-String
           if ($v -notmatch '1\.4\.0') { Write-Error "age 1.4.0 absent de $bin : $v"; exit 1 }
           Write-Host "outils : sops 3.13.3 et age 1.4.0 présents dans $bin"
+          $cfg = $env:APPDATA
+          foreach ($f in 'sops\age\keys.txt','obsia\.sops.yaml','obsia\secrets.enc.yaml','obsia\obsia-ui.secrets.enc.yaml','obsia\obsia-ui.env') {
+            if (-not (Test-Path (Join-Path $cfg $f))) { Write-Error "$f manquant"; exit 1 }
+          }
+          $env:SOPS_AGE_KEY_FILE = Join-Path $cfg 'sops\age\keys.txt'
+          $jeton = & (Join-Path $bin 'sops.exe') decrypt --extract '["OBSIA_UI_TOKEN"]' (Join-Path $cfg 'obsia\secrets.enc.yaml')
+          if ($LASTEXITCODE -ne 0 -or ($jeton -join '').Trim().Length -ne 43) { Write-Error 'jeton non déchiffrable ou de mauvaise longueur'; exit 1 }
+          Remove-Variable jeton
+          $fichiers = 'sops\age\keys.txt','obsia\secrets.enc.yaml','obsia\obsia-ui.secrets.enc.yaml','obsia\.sops.yaml','obsia\obsia-ui.env' | ForEach-Object { Join-Path $cfg $_ }
+          $avant = ($fichiers | ForEach-Object { (Get-FileHash $_).Hash }) -join ','
+          py -3 amorcer.py (Join-Path $out 'coffre bis') > $null 2> (Join-Path $out 'bis.err')
+          if ($LASTEXITCODE -ne 0) { Write-Error "second amorçage : exit=$LASTEXITCODE"; Get-Content -Raw (Join-Path $out 'bis.err'); exit 1 }
+          $apres = ($fichiers | ForEach-Object { (Get-FileHash $_).Hash }) -join ','
+          if ($avant -ne $apres) { Write-Error 'un second amorçage a modifié la clé ou les secrets'; exit 1 }
+          Write-Host 'secrets : jeton déchiffrable (43), rien d écrasé au second amorçage'
           Write-Host 'OK — verticale bout en bout (Windows) validée'
           # pwsh termine le step sur le dernier $LASTEXITCODE : forcer exit 0
           exit 0
