@@ -1,0 +1,32 @@
+{
+  "sops": {
+    "version": "3.13.3",
+    "linux-x64": {
+      "url": "https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64",
+      "sha256": "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b",
+      "type": "binaire",
+      "fichiers": {"sops-v3.13.3.linux.amd64": "sops"}
+    },
+    "windows-x64": {
+      "url": "https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.amd64.exe",
+      "sha256": "a4a9a398858fe8b2ef72d9686d930bf7c5cece9be74ad83ac3b53cfdd70e6b1c",
+      "type": "binaire",
+      "fichiers": {"sops-v3.13.3.amd64.exe": "sops.exe"}
+    }
+  },
+  "age": {
+    "version": "1.4.0",
+    "linux-x64": {
+      "url": "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz",
+      "sha256": "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd",
+      "type": "tar.gz",
+      "fichiers": {"age/age": "age", "age/age-keygen": "age-keygen"}
+    },
+    "windows-x64": {
+      "url": "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-windows-amd64.zip",
+      "sha256": "127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f",
+      "type": "zip",
+      "fichiers": {"age/age.exe": "age.exe", "age/age-keygen.exe": "age-keygen.exe"}
+    }
+  }
+}
