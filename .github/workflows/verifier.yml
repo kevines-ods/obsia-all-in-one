@@ -154,16 +154,15 @@ jobs:
           OUT="$RUNNER_TEMP"
           DEST="$OUT/coffre d'essai é"
           rm -rf "$DEST"
-          python3 amorcer.py "$DEST" > "$OUT/sortie.json" 2> "$OUT/sortie.err"
-          code1=$?
+          # bash de GitHub tourne avec -e -o pipefail : capter le code sans déclencher -e
+          code1=0; python3 amorcer.py "$DEST" >"$OUT/sortie.json" 2>"$OUT/sortie.err" || code1=$?
           echo "premier amorçage : exit=$code1"
           if [ "$code1" -ne 0 ]; then echo 'ATTENDU exit 0 :'; cat "$OUT/sortie.json"; cat "$OUT/sortie.err"; exit 1; fi
           python3 -c 'import json,sys; d=open(sys.argv[1], encoding="utf-8").read(); assert d.count(chr(10)) <= 1, "stdout porte plusieurs lignes"; json.loads(d); print("stdout = 1 ligne JSON valide")' "$OUT/sortie.json" || { echo 'stdout n''est pas une ligne JSON valide :'; cat "$OUT/sortie.json"; exit 1; }
           test -f "$DEST/OBSIA/scripts/installer.py" || { echo 'OBSIA/scripts/installer.py manquant'; exit 1; }
           test -d "$DEST/PROJETS/OBSIA-UI/code/.git" || { echo 'PROJETS/OBSIA-UI/code/.git manquant'; exit 1; }
           test ! -f "$DEST/.amorcage.json" || { echo '.amorcage.json devrait être supprimé après succès'; exit 1; }
-          python3 amorcer.py "$DEST" > "$OUT/relance.out" 2> "$OUT/relance.err"
-          code2=$?
+          code2=0; python3 amorcer.py "$DEST" >"$OUT/relance.out" 2>"$OUT/relance.err" || code2=$?
           echo "relance (coffre existant) : exit=$code2"
           if [ "$code2" -ne 2 ]; then echo 'ATTENDU exit 2 (coffre existant) :'; cat "$OUT/relance.err"; exit 1; fi
           echo 'OK — verticale bout en bout (Linux) validée'
@@ -202,6 +201,8 @@ jobs:
           Write-Host "relance (coffre existant) : exit=$code2"
           if ($code2 -ne 2) { Write-Error 'ATTENDU exit 2 (coffre existant) :'; Get-Content -Raw (Join-Path $out 'relance.err'); exit 1 }
           Write-Host 'OK — verticale bout en bout (Windows) validée'
+          # pwsh termine le step sur le dernier $LASTEXITCODE : forcer exit 0
+          exit 0
 
       - name: Variante git absent — prérequis manquants
         shell: pwsh
@@ -219,3 +220,5 @@ jobs:
           $err = Get-Content -Raw (Join-Path $out 'sortie2.err')
           if ($err -notmatch 'git') { Write-Error "le message d''erreur ne nomme pas 'git' :"; $err; exit 1 }
           Write-Host 'OK — variante git absent : exit 1 + message nommant git'
+          # pwsh termine le step sur le dernier $LASTEXITCODE (ici 1) : forcer exit 0
+          exit 0
