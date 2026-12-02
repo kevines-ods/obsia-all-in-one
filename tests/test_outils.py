@@ -52,7 +52,7 @@ def _make_zip(members: dict) -> bytes:
 class PlateformeTests(unittest.TestCase):
     def test_linux_x64(self):
         with mock.patch("outils.sys.platform", "linux"), \
-             mock.patch("outils.os.uname", return_value=mock.Mock(machine="x86_64")):
+             mock.patch("outils.os.uname", return_value=mock.Mock(machine="x86_64"), create=True):
             self.assertEqual(outils.plateforme(), "linux-x64")
 
     def test_windows_x64(self):
@@ -68,11 +68,13 @@ class PlateformeTests(unittest.TestCase):
 
 class DossierOutilsTests(unittest.TestCase):
     def test_linux_xdg(self):
-        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/tmp/xdg"}):
+        with mock.patch("outils.sys.platform", "linux"), \
+             mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/tmp/xdg"}):
             self.assertEqual(outils.dossier_outils(), Path("/tmp/xdg/obsia/bin"))
 
     def test_linux_defaut(self):
-        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": ""}), \
+        with mock.patch("outils.sys.platform", "linux"), \
+             mock.patch.dict(os.environ, {"XDG_DATA_HOME": ""}), \
              mock.patch("pathlib.Path.home", return_value=Path("/home/user")):
             self.assertEqual(outils.dossier_outils(), Path("/home/user/.local/share/obsia/bin"))
 

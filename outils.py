@@ -21,7 +21,7 @@ import tarfile
 import tempfile
 import urllib.request
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Dict
 
 
@@ -162,10 +162,12 @@ def installer_outil(nom: str, entree: Dict, dossier) -> str:
 
 def _valider_membre(nom: str) -> None:
     """FR/EN: Refuse tout chemin absolu ou contenant '..'."""
-    p = Path(nom)
-    if p.is_absolute():
+    # Jugé à la fois en POSIX et en Windows : sous Windows, « /etc/age » n'est pas
+    # « absolu » (pas de lecteur) mais écrirait quand même à la racine du disque.
+    posix, windows = PurePosixPath(nom), PureWindowsPath(nom)
+    if posix.is_absolute() or windows.is_absolute() or windows.root or windows.drive:
         raise MembreInvalide(nom, "chemin absolu")
-    if ".." in p.parts:
+    if ".." in posix.parts or ".." in windows.parts:
         raise MembreInvalide(nom, "contient '..'")
 
 
