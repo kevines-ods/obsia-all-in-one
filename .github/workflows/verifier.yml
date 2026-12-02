@@ -167,3 +167,55 @@ jobs:
           echo "relance (coffre existant) : exit=$code2"
           if [ "$code2" -ne 2 ]; then echo 'ATTENDU exit 2 (coffre existant) :'; cat "$OUT/relance.err"; exit 1; fi
           echo 'OK — verticale bout en bout (Linux) validée'
+
+  windows-bout-en-bout:
+    runs-on: windows-latest
+    if: >
+      github.event_name == 'workflow_dispatch'
+      || github.event_name == 'pull_request'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Verticale bout en bout (Windows) — amorçage réel + sonder --json
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $out = $env:RUNNER_TEMP
+          $dest = Join-Path $out 'coffre d''essai é'
+          Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
+          py -3 amorcer.py $dest > (Join-Path $out 'sortie.json') 2> (Join-Path $out 'sortie.err')
+          $code1 = $LASTEXITCODE
+          Write-Host "premier amorçage : exit=$code1"
+          if ($code1 -ne 0) { Write-Error 'ATTENDU exit 0 :'; Get-Content -Raw (Join-Path $out 'sortie.json'); Get-Content -Raw (Join-Path $out 'sortie.err'); exit 1 }
+          py -3 -c "import json,sys; d=open(sys.argv[1],encoding='utf-8').read(); assert d.count(chr(10))<=1; json.loads(d); print('stdout = 1 ligne JSON valide')" (Join-Path $out 'sortie.json')
+          if ($LASTEXITCODE -ne 0) { Write-Error 'stdout n''est pas une ligne JSON valide :'; Get-Content -Raw (Join-Path $out 'sortie.json'); exit 1 }
+          if (-not (Test-Path (Join-Path $dest 'OBSIA\scripts\installer.py'))) { Write-Error 'OBSIA\scripts\installer.py manquant'; exit 1 }
+          if (-not (Test-Path (Join-Path $dest 'PROJETS\OBSIA-UI\code\.git'))) { Write-Error 'PROJETS\OBSIA-UI\code\.git manquant'; exit 1 }
+          if (Test-Path (Join-Path $dest '.amorcage.json')) { Write-Error '.amorcage.json devrait être supprimé après succès'; exit 1 }
+          py -3 amorcer.py $dest > (Join-Path $out 'relance.out') 2> (Join-Path $out 'relance.err')
+          $code2 = $LASTEXITCODE
+          Write-Host "relance (coffre existant) : exit=$code2"
+          if ($code2 -ne 2) { Write-Error 'ATTENDU exit 2 (coffre existant) :'; Get-Content -Raw (Join-Path $out 'relance.err'); exit 1 }
+          Write-Host 'OK — verticale bout en bout (Windows) validée'
+
+      - name: Variante git absent — prérequis manquants
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $out = $env:RUNNER_TEMP
+          $dest = Join-Path $out 'coffre d''essai é'
+          Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
+          # Retirer git du PATH (cas « git absent »)
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Git' }) -join ';'
+          py -3 amorcer.py $dest > (Join-Path $out 'sortie2.json') 2> (Join-Path $out 'sortie2.err')
+          $code = $LASTEXITCODE
+          Write-Host "git absent : exit=$code"
+          if ($code -ne 1) { Write-Error 'ATTENDU exit 1 (prérequis manquants) :'; Get-Content -Raw (Join-Path $out 'sortie2.err'); exit 1 }
+          $err = Get-Content -Raw (Join-Path $out 'sortie2.err')
+          if ($err -notmatch 'git') { Write-Error "le message d''erreur ne nomme pas 'git' :"; $err; exit 1 }
+          Write-Host 'OK — variante git absent : exit 1 + message nommant git'
