@@ -140,9 +140,15 @@ def installer_outil(nom: str, entree: Dict, dossier) -> str:
         _valider_membre(source)
         _valider_membre(cible)
 
-    # Idempotence : toutes les cibles présentes → ne fait rien, pas de réseau.
-    cibles = [dossier / cible for cible in fichiers.values()]
-    if all(c.is_file() for c in cibles):
+    # Idempotence : toutes les cibles présentes ET conformes à leur empreinte →
+    # ne fait rien. Un fichier présent mais différent (corrompu, autre version,
+    # substitué) est réinstallé, jamais conservé en silence.
+    empreintes: Dict[str, str] = entree.get("empreintes", {})
+    cibles = {cible: dossier / cible for cible in fichiers.values()}
+    if all(c.is_file() for c in cibles.values()) and all(
+        nom_cible in empreintes and _sha256_fichier(chemin) == empreintes[nom_cible]
+        for nom_cible, chemin in cibles.items()
+    ):
         return "deja-present"
 
     tmp_download = None
@@ -152,7 +158,7 @@ def installer_outil(nom: str, entree: Dict, dossier) -> str:
         obtenu = hashlib.sha256(data).hexdigest()
         if obtenu != sha256_attendu:
             raise EmpreinteInvalide(sha256_attendu, obtenu, nom)
-        _extraire(type_, tmp_download, data, fichiers, dossier)
+        _extraire(type_, tmp_download, data, fichiers, dossier, empreintes, nom)
         return "installe"
     finally:
         # Supprime tout temporaire, même en cas d'exception.
@@ -204,27 +210,49 @@ def _ecrir_cible(dossier: Path, nom_cible: str, data: bytes) -> None:
             os.unlink(tmp_path)
 
 
-def _extraire(type_: str, tmp_path: Path, data: bytes, fichiers: Dict[str, str], dossier: Path) -> None:
+def _sha256_fichier(chemin: Path) -> str:
+    """FR/EN: Empreinte SHA-256 d'un fichier, lu par blocs."""
+    h = hashlib.sha256()
+    with open(chemin, "rb") as f:
+        for bloc in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloc)
+    return h.hexdigest()
+
+
+def _verifier_cible(nom_cible: str, data: bytes, empreintes: Dict[str, str], nom: str) -> None:
+    """FR/EN: Refuse un fichier extrait dont l'empreinte diffère de celle épinglée."""
+    attendu = empreintes.get(nom_cible)
+    if attendu is None:
+        return
+    obtenu = hashlib.sha256(data).hexdigest()
+    if obtenu != attendu:
+        raise EmpreinteInvalide(attendu, obtenu, f"{nom}/{nom_cible}")
+
+
+def _extraire(type_: str, tmp_path: Path, data: bytes, fichiers: Dict[str, str], dossier: Path,
+              empreintes: Dict[str, str] = None, nom: str = "") -> None:
     """FR/EN: Extrait UNIQUEMENT les membres listés, selon ``type``. Jamais extractall."""
     if type_ == "binaire":
         # Le téléchargement est lui-même le binaire : un seul membre.
         if len(fichiers) != 1:
             raise MembreInvalide("binaire", "type 'binaire' attend un seul membre")
         (_source, cible), = fichiers.items()
+        _verifier_cible(cible, data, empreintes or {}, nom)
         _ecrir_cible(dossier, cible, data)
     elif type_ == "tar.gz":
         with tarfile.open(str(tmp_path), "r:gz") as tf:
             for source, cible in fichiers.items():
-                _extraire_tar(tf, source, cible, dossier)
+                _extraire_tar(tf, source, cible, dossier, empreintes or {}, nom)
     elif type_ == "zip":
         with zipfile.ZipFile(str(tmp_path)) as zf:
             for source, cible in fichiers.items():
-                _extraire_zip(zf, source, cible, dossier)
+                _extraire_zip(zf, source, cible, dossier, empreintes or {}, nom)
     else:
         raise MembreInvalide(type_, "type d'archive non supporté")
 
 
-def _extraire_tar(tf: tarfile.TarFile, source: str, cible: str, dossier: Path) -> None:
+def _extraire_tar(tf: tarfile.TarFile, source: str, cible: str, dossier: Path,
+                  empreintes: Dict[str, str], nom: str) -> None:
     """FR/EN: Extrait un membre d'une archive tar.gz vers sa cible."""
     try:
         member = tf.getmember(source)
@@ -232,14 +260,17 @@ def _extraire_tar(tf: tarfile.TarFile, source: str, cible: str, dossier: Path) -
         raise MembreInvalide(source, "membre absent de l'archive")
     _valider_membre(member.name)  # défense en profondeur
     data = tf.extractfile(member).read()
+    _verifier_cible(cible, data, empreintes, nom)
     _ecrir_cible(dossier, cible, data)
 
 
-def _extraire_zip(zf: zipfile.ZipFile, source: str, cible: str, dossier: Path) -> None:
+def _extraire_zip(zf: zipfile.ZipFile, source: str, cible: str, dossier: Path,
+                  empreintes: Dict[str, str], nom: str) -> None:
     """FR/EN: Extrait un membre d'une archive zip vers sa cible."""
     if source not in zf.namelist():
         raise MembreInvalide(source, "membre absent de l'archive")
     info = zf.getinfo(source)
     _valider_membre(info.filename)  # défense en profondeur
     data = zf.read(source)
+    _verifier_cible(cible, data, empreintes, nom)
     _ecrir_cible(dossier, cible, data)

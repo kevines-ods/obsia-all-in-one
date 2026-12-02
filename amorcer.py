@@ -133,8 +133,6 @@ MSG = {
                        "{} {} installed in {}"),
     "outil_deja_present": ("{} {} déjà présent dans {}",
                            "{} {} already present in {}"),
-    "outils_ok": ("outils déjà installés (étape « outils » du témoin).",
-                  "tools already installed (witness « outils » step)."),
     "outils_empreinte": ("Empreinte SHA-256 invalide pour {} {} : attendu {}, obtenu {} "
                          "(téléchargement supprimé). Relancez l'amorçage.",
                          "Invalid SHA-256 digest for {} {}: expected {}, got {} "
@@ -149,7 +147,7 @@ MSG = {
 # Messages d'information : affichés sans le préfixe d'erreur.
 MSG_INFO = {"help", "prequis_ok", "destination_ok", "clone_ok", "clonage",
             "clonage_ok", "sonde_start", "sonde_ok", "temporaire_nettoye",
-            "outil_installe", "outil_deja_present", "outils_ok",
+            "outil_installe", "outil_deja_present",
             "aide_git_windows", "aide_git_linux",
             "aide_python_windows", "aide_python_linux"}
 
@@ -886,22 +884,19 @@ def main(argv: Optional[list] = None) -> int:
 
     # T1.3a — Installer les outils épinglés (sops, age) HORS du coffre.
     # APRÈS les deux clones, AVANT la sonde. Échec réseau/empreinte → exit 7,
-    # témoin conservé (la relance reprendra).
-    if "outils" not in etapes_faites:
-        versions_path = Path(__file__).resolve().parent / "versions.json"
-        try:
-            ok_outils, err_outils = installer_outils(versions_path)
-            if not ok_outils:
-                print(err_outils, file=sys.stderr)
-                return 7
+    # témoin conservé (la relance reprendra). Toujours rejouée : l'outil vérifie
+    # les empreintes des fichiers présents et ne télécharge que s'il le faut.
+    versions_path = Path(__file__).resolve().parent / "versions.json"
+    try:
+        ok_outils, err_outils = installer_outils(versions_path)
+        if not ok_outils:
+            print(err_outils, file=sys.stderr)
+            return 7
+        if "outils" not in etapes_faites:
             _ajouter_etape_temoin(destination, "outils")
-        except KeyboardInterrupt:
-            print(msg("user_cancelled"), file=sys.stderr)
-            return 130
-        except BaseException:
-            raise
-    else:
-        print(msg("outils_ok"), file=sys.stderr)
+    except KeyboardInterrupt:
+        print(msg("user_cancelled"), file=sys.stderr)
+        return 130
 
     # Sonder la machine
     try:

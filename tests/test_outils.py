@@ -97,16 +97,77 @@ class InstallerOutilTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             (tmp / "sops").write_bytes(b"fake")
+            empreinte = hashlib.sha256(b"fake").hexdigest()
             entree = {
                 "url": "http://example.com/sops",
-                "sha256": "0" * 64,
+                "sha256": empreinte,
                 "type": "binaire",
                 "fichiers": {"sops-v3.13.3.linux.amd64": "sops"},
+                "empreintes": {"sops": empreinte},
             }
             with mock.patch("outils.urllib.request.urlopen") as m:
                 result = outils.installer_outil("sops", entree, tmp)
             self.assertEqual(result, "deja-present")
             m.assert_not_called()
+
+    def test_present_mais_different_est_reinstalle(self):
+        # Un sops substitué ou d'une autre version n'est jamais gardé en silence.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "sops").write_bytes(b"substitue")
+            bon = b"vrai sops"
+            empreinte = hashlib.sha256(bon).hexdigest()
+            entree = {
+                "url": "http://example.com/sops",
+                "sha256": empreinte,
+                "type": "binaire",
+                "fichiers": {"sops-v3.13.3.linux.amd64": "sops"},
+                "empreintes": {"sops": empreinte},
+            }
+            with mock.patch("outils.urllib.request.urlopen", return_value=_mock_urlopen(bon)) as m:
+                result = outils.installer_outil("sops", entree, tmp)
+            self.assertEqual(result, "installe")
+            self.assertEqual((tmp / "sops").read_bytes(), bon)
+
+    def test_present_sans_empreinte_est_reinstalle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "sops").write_bytes(b"quelconque")
+            bon = b"vrai sops"
+            entree = {
+                "url": "http://example.com/sops",
+                "sha256": hashlib.sha256(bon).hexdigest(),
+                "type": "binaire",
+                "fichiers": {"sops-v3.13.3.linux.amd64": "sops"},
+            }
+            with mock.patch("outils.urllib.request.urlopen", return_value=_mock_urlopen(bon)):
+                self.assertEqual(outils.installer_outil("sops", entree, tmp), "installe")
+
+    def test_membre_extrait_empreinte_fausse_refuse(self):
+        # L'archive a la bonne empreinte, mais un fichier extrait diffère de celle épinglée.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            archive = _make_tar_gz({"age/age": b"age", "age/age-keygen": b"keygen"})
+            entree = {
+                "url": "http://example.com/age.tar.gz",
+                "sha256": hashlib.sha256(archive).hexdigest(),
+                "type": "tar.gz",
+                "fichiers": {"age/age": "age", "age/age-keygen": "age-keygen"},
+                "empreintes": {"age": hashlib.sha256(b"age").hexdigest(), "age-keygen": "0" * 64},
+            }
+            with mock.patch("outils.urllib.request.urlopen", return_value=_mock_urlopen(archive)):
+                with self.assertRaises(outils.EmpreinteInvalide):
+                    outils.installer_outil("age", entree, tmp)
+            self.assertFalse((tmp / "age-keygen").exists())
+
+    def test_versions_json_empreintes_de_toutes_les_cibles(self):
+        import json
+        v = json.loads((Path(__file__).resolve().parent.parent / "versions.json").read_text(encoding="utf-8"))
+        for nom, outil in v.items():
+            for plat, entree in outil.items():
+                if plat == "version":
+                    continue
+                self.assertEqual(set(entree["empreintes"]), set(entree["fichiers"].values()), f"{nom}/{plat}")
 
     def test_empreinte_invalide_aucun_fichier(self):
         with tempfile.TemporaryDirectory() as tmp:
