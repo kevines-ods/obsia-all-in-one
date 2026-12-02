@@ -165,6 +165,10 @@ jobs:
           code2=0; python3 amorcer.py "$DEST" >"$OUT/relance.out" 2>"$OUT/relance.err" || code2=$?
           echo "relance (coffre existant) : exit=$code2"
           if [ "$code2" -ne 2 ]; then echo 'ATTENDU exit 2 (coffre existant) :'; cat "$OUT/relance.err"; exit 1; fi
+          BIN="${XDG_DATA_HOME:-$HOME/.local/share}/obsia/bin"
+          "$BIN/sops" --version | grep -q "3.13.3" || { echo "sops 3.13.3 absent de $BIN"; exit 1; }
+          "$BIN/age" --version | grep -q "1.4.0" || { echo "age 1.4.0 absent de $BIN"; exit 1; }
+          echo "outils : sops 3.13.3 et age 1.4.0 présents dans $BIN"
           echo 'OK — verticale bout en bout (Linux) validée'
 
   windows-bout-en-bout:
@@ -200,6 +204,12 @@ jobs:
           $code2 = $LASTEXITCODE
           Write-Host "relance (coffre existant) : exit=$code2"
           if ($code2 -ne 2) { Write-Error 'ATTENDU exit 2 (coffre existant) :'; Get-Content -Raw (Join-Path $out 'relance.err'); exit 1 }
+          $bin = Join-Path $env:LOCALAPPDATA 'obsia\bin'
+          $v = & (Join-Path $bin 'sops.exe') --version 2>&1 | Out-String
+          if ($v -notmatch '3\.13\.3') { Write-Error "sops 3.13.3 absent de $bin : $v"; exit 1 }
+          $v = & (Join-Path $bin 'age.exe') --version 2>&1 | Out-String
+          if ($v -notmatch '1\.4\.0') { Write-Error "age 1.4.0 absent de $bin : $v"; exit 1 }
+          Write-Host "outils : sops 3.13.3 et age 1.4.0 présents dans $bin"
           Write-Host 'OK — verticale bout en bout (Windows) validée'
           # pwsh termine le step sur le dernier $LASTEXITCODE : forcer exit 0
           exit 0
