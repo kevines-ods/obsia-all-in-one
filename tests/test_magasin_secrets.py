@@ -1,0 +1,169 @@
+"""T1.4 — magasin de secrets : clé age, règles sops, secrets chiffrés, .env.
+
+Les vrais sops et age-keygen (versions épinglées) sont installés une fois dans
+un dossier temporaire ; tout se passe dans une configuration temporaire, jamais
+dans celle de la machine. Les tests réseau sont sautés si le téléchargement
+échoue (machine hors ligne).
+"""
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import magasin_secrets
+import outils
+
+RACINE = Path(__file__).resolve().parent.parent
+
+
+def _empreinte(chemin: Path) -> str:
+    return hashlib.sha256(chemin.read_bytes()).hexdigest()
+
+
+class DossierConfigTests(unittest.TestCase):
+    def test_linux_xdg(self):
+        with mock.patch("magasin_secrets.sys.platform", "linux"), \
+             mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/tmp/cfg"}):
+            self.assertEqual(magasin_secrets.dossier_config(), Path("/tmp/cfg"))
+
+    def test_linux_defaut(self):
+        with mock.patch("magasin_secrets.sys.platform", "linux"), \
+             mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}), \
+             mock.patch("pathlib.Path.home", return_value=Path("/home/u")):
+            self.assertEqual(magasin_secrets.dossier_config(), Path("/home/u/.config"))
+
+    def test_windows(self):
+        with mock.patch("magasin_secrets.sys.platform", "win32"), \
+             mock.patch.dict(os.environ, {"APPDATA": "C:/Users/u/AppData/Roaming"}):
+            self.assertEqual(magasin_secrets.dossier_config(), Path("C:/Users/u/AppData/Roaming"))
+
+
+class EnvTests(unittest.TestCase):
+    def test_env_sans_secret_et_jamais_ecrase(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp)
+            self.assertEqual(magasin_secrets.ecrire_env(cfg), "cree")
+            env = cfg / "obsia" / "obsia-ui.env"
+            noms = [l.split("=", 1)[0] for l in env.read_text(encoding="utf-8").splitlines()
+                    if l and not l.startswith("#")]
+            self.assertTrue(noms)
+            for nom in noms:
+                for interdit in ("TOKEN", "KEY", "CLE", "SECRET"):
+                    self.assertNotIn(interdit, nom.upper())
+            env.write_text("# réglage de la personne\n", encoding="utf-8")
+            self.assertEqual(magasin_secrets.ecrire_env(cfg), "deja-present")
+            self.assertEqual(env.read_text(encoding="utf-8"), "# réglage de la personne\n")
+
+
+class ErreurSopsTests(unittest.TestCase):
+    def test_erreur_ne_rapporte_que_la_derniere_ligne(self):
+        stderr = "jeton=abcdef\nautre ligne\nerreur finale"
+        self.assertEqual(magasin_secrets._derniere_ligne(stderr), "erreur finale")
+
+
+class MagasinReelTests(unittest.TestCase):
+    """Avec les vrais binaires épinglés, dans une configuration temporaire."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._bin = Path(tempfile.mkdtemp())
+        versions = json.loads((RACINE / "versions.json").read_text(encoding="utf-8"))
+        try:
+            plat = outils.plateforme()
+            for nom in ("sops", "age"):
+                outils.installer_outil(nom, versions[nom][plat], cls._bin)
+        except (outils.OutilError, OSError) as e:
+            shutil.rmtree(cls._bin, ignore_errors=True)
+            raise unittest.SkipTest(f"outils indisponibles : {e}")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls._bin, ignore_errors=True)
+
+    def setUp(self):
+        self.cfg = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        shutil.rmtree(self.cfg, ignore_errors=True)
+
+    def _preparer(self):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            resultat = magasin_secrets.preparer(self.cfg, self._bin)
+        return resultat, out.getvalue() + err.getvalue()
+
+    def _jeton(self) -> str:
+        sops = self._bin / ("sops.exe" if sys.platform.startswith("win") else "sops")
+        env = dict(os.environ, SOPS_AGE_KEY_FILE=str(self.cfg / "sops" / "age" / "keys.txt"))
+        r = subprocess.run([str(sops), "decrypt", "--extract", '["OBSIA_UI_TOKEN"]',
+                            str(self.cfg / "obsia" / "secrets.enc.yaml")],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, magasin_secrets._derniere_ligne(r.stderr))
+        return r.stdout.strip()
+
+    def test_creation_complete(self):
+        resultat, sortie = self._preparer()
+        self.assertEqual(set(resultat.values()), {"cree"})
+        cle = self.cfg / "sops" / "age" / "keys.txt"
+        self.assertTrue(cle.is_file())
+        if not sys.platform.startswith("win"):
+            self.assertEqual(cle.stat().st_mode & 0o777, 0o600)
+        self.assertTrue((self.cfg / "obsia" / ".sops.yaml").is_file())
+        jeton = self._jeton()
+        self.assertEqual(len(jeton), 43)
+        self.assertNotIn(jeton, sortie)
+        for nom in ("secrets.enc.yaml", "obsia-ui.secrets.enc.yaml"):
+            self.assertNotIn(jeton, (self.cfg / "obsia" / nom).read_text(encoding="utf-8"))
+        self.assertNotIn("AGE-SECRET-KEY", sortie)
+
+    def test_service_porte_le_temoin(self):
+        self._preparer()
+        sops = self._bin / ("sops.exe" if sys.platform.startswith("win") else "sops")
+        env = dict(os.environ, SOPS_AGE_KEY_FILE=str(self.cfg / "sops" / "age" / "keys.txt"))
+        r = subprocess.run([str(sops), "decrypt", "--extract", '["OBSIA_FICHIER_DE_SERVICE"]',
+                            str(self.cfg / "obsia" / "obsia-ui.secrets.enc.yaml")],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.stdout.strip(), "obsia-ui")
+
+    def test_relance_ne_modifie_rien(self):
+        self._preparer()
+        fichiers = [self.cfg / "sops" / "age" / "keys.txt", self.cfg / "obsia" / ".sops.yaml",
+                    self.cfg / "obsia" / "secrets.enc.yaml",
+                    self.cfg / "obsia" / "obsia-ui.secrets.enc.yaml",
+                    self.cfg / "obsia" / "obsia-ui.env"]
+        avant = {f: (_empreinte(f), f.stat().st_mtime_ns) for f in fichiers}
+        resultat, _ = self._preparer()
+        self.assertEqual(set(resultat.values()), {"deja-present"})
+        self.assertEqual(avant, {f: (_empreinte(f), f.stat().st_mtime_ns) for f in fichiers})
+
+    def test_cle_existante_gardee(self):
+        cle = self.cfg / "sops" / "age" / "keys.txt"
+        cle.parent.mkdir(parents=True)
+        keygen = self._bin / ("age-keygen.exe" if sys.platform.startswith("win") else "age-keygen")
+        subprocess.run([str(keygen), "-o", str(cle)], capture_output=True, check=True)
+        avant = _empreinte(cle)
+        resultat, _ = self._preparer()
+        self.assertEqual(resultat["cle_age"], "deja-present")
+        self.assertEqual(_empreinte(cle), avant)
+        self.assertEqual(len(self._jeton()), 43)
+
+    def test_aucun_temporaire_laisse(self):
+        self._preparer()
+        restes = [p.name for p in (self.cfg / "obsia").iterdir() if "partiel" in p.name]
+        restes += [p.name for p in (self.cfg / "sops" / "age").iterdir() if "partiel" in p.name]
+        self.assertEqual(restes, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
