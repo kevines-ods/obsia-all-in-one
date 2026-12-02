@@ -131,3 +131,39 @@ jobs:
 
       - name: Exécuter les tests unitaires
         run: py -3 -m unittest discover -s tests -v
+
+  # T1.2bis : verticale bout en bout — amorçage réel (2 clones GitHub) + sonder --json,
+  # sur un chemin de destination avec espaces et accents. Non bloquant pour la fusion
+  # (réseau) : n'exécute que push main / PR / workflow_dispatch.
+  linux-bout-en-bout:
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'workflow_dispatch'
+      || github.event_name == 'pull_request'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Verticale bout en bout (Linux) — amorçage réel + sonder --json
+        run: |
+          set -u
+          OUT="$RUNNER_TEMP"
+          DEST="$OUT/coffre d'essai é"
+          rm -rf "$DEST"
+          python3 amorcer.py "$DEST" > "$OUT/sortie.json" 2> "$OUT/sortie.err"
+          code1=$?
+          echo "premier amorçage : exit=$code1"
+          if [ "$code1" -ne 0 ]; then echo 'ATTENDU exit 0 :'; cat "$OUT/sortie.json"; cat "$OUT/sortie.err"; exit 1; fi
+          python3 -c 'import json,sys; d=open(sys.argv[1], encoding="utf-8").read(); assert d.count(chr(10)) <= 1, "stdout porte plusieurs lignes"; json.loads(d); print("stdout = 1 ligne JSON valide")' "$OUT/sortie.json" || { echo 'stdout n''est pas une ligne JSON valide :'; cat "$OUT/sortie.json"; exit 1; }
+          test -f "$DEST/OBSIA/scripts/installer.py" || { echo 'OBSIA/scripts/installer.py manquant'; exit 1; }
+          test -d "$DEST/PROJETS/OBSIA-UI/code/.git" || { echo 'PROJETS/OBSIA-UI/code/.git manquant'; exit 1; }
+          test ! -f "$DEST/.amorcage.json" || { echo '.amorcage.json devrait être supprimé après succès'; exit 1; }
+          python3 amorcer.py "$DEST" > "$OUT/relance.out" 2> "$OUT/relance.err"
+          code2=$?
+          echo "relance (coffre existant) : exit=$code2"
+          if [ "$code2" -ne 2 ]; then echo 'ATTENDU exit 2 (coffre existant) :'; cat "$OUT/relance.err"; exit 1; fi
+          echo 'OK — verticale bout en bout (Linux) validée'
