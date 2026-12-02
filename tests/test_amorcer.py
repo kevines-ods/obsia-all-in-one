@@ -255,6 +255,24 @@ class TestClonerDepot(unittest.TestCase):
         self.assertTrue(ok)
         # msg est vide mais ok est True, ce qui indique succès sans action
 
+    def test_cloner_depot_parent_cible_manquant(self):
+        """Test : cible à plusieurs niveaux (PROJETS/OBSIA-UI/code), parent intermédiaire absent.
+
+        Le temporaire est cloné dans le coffre (dest_parent, qui existe) mais la cible
+        finale PROJETS/OBSIA-UI/code a un parent PROJETS/OBSIA-UI qui n'existe pas.
+        Sans le mkdir(parents=True) de cloner_depot, os.replace lève FileNotFoundError
+        (rename(2) → ENOENT : parent manquant) et la fonction s'échoue.
+        Avec le fix, cloner_depot crée le parent avant os.replace et réussit.
+        """
+        coffre = Path(self.temp_dir) / "coffre"
+        coffre.mkdir()  # dest_parent (le coffre) existe déjà
+        # Cible à 3 niveaux ; le parent PROJETS/OBSIA-UI n'existe pas encore
+        dest = coffre / "PROJETS" / "OBSIA-UI" / "code"
+        ok, msg = cloner_depot(str(self.obsia_ui_src), dest, "OBSIA-UI", coffre)
+        self.assertTrue(ok, f"le clonage vers une cible multi-niveaux devrait réussir, msg={msg}")
+        self.assertTrue((dest / "README.md").exists())
+        self.assertTrue((dest / ".git").exists())
+
 
 class TestSonderMachine(unittest.TestCase):
     """Tests pour le sondage machine."""

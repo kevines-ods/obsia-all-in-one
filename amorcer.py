@@ -568,6 +568,9 @@ def cloner_depot(url: str, destination: Path, nom: str, dest_parent: Path = None
         # N5: Plus jamais de rmtree sur cible existante
         # os.replace fonctionne même si la destination existe sur POSIX
         # Sur Windows, os.replace lèvera une erreur si la destination existe
+        # Le parent de la cible peut être à plusieurs niveaux (PROJETS/OBSIA-UI/code) :
+        # le créer sinon os.replace lève FileNotFoundError (parent manquant).
+        destination.parent.mkdir(parents=True, exist_ok=True)
         try:
             os.replace(str(temp_dest), str(destination))
         except OSError:

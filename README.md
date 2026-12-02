@@ -38,7 +38,8 @@ them.
 
 This repository is published on GitHub, over TLS. Before running anything,
 check the commit you cloned against the public history, and read the code:
-it is short on purpose.
+it is short on purpose. The CI really installs on Linux and Windows (path
+with spaces and accents).
 
 ## License
 
