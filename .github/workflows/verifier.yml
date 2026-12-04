@@ -293,6 +293,7 @@ jobs:
           }
           $sortie = Join-Path $out 'serveur.out'
           $erreur = Join-Path $out 'serveur.err'
+          $cfg = $env:APPDATA
           # Le port se lit dans obsia-ui.env (la source du serveur), pas codé en dur :
           # si l'amorceur change de port, l'étape suit au lieu de mentir.
           $envui = Get-Content (Join-Path $cfg 'obsia\obsia-ui.env') -ErrorAction SilentlyContinue
@@ -307,7 +308,6 @@ jobs:
                  -RedirectStandardError $erreur -PassThru -NoNewWindow
           # Le jeton se déchiffre en variable — jamais affiché, jamais dans une URL.
           $bin = Join-Path $env:LOCALAPPDATA 'obsia\bin\sops.exe'
-          $cfg = $env:APPDATA
           $env:SOPS_AGE_KEY_FILE = Join-Path $cfg 'sops\age\keys.txt'
           $jeton = (& $bin decrypt --extract '["OBSIA_UI_TOKEN"]' (Join-Path $cfg 'obsia\secrets.enc.yaml')) -join ''
           if ($LASTEXITCODE -ne 0 -or -not $jeton.Trim()) {
