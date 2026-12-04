@@ -252,8 +252,9 @@ jobs:
       - name: Le lanceur livré passe ses épreuves (coffre amorcé)
         # Étape B du fil Windows : ce que l'amorceur LIVRE se prouve — le code
         # cloné dans le coffre fraîchement amorcé passe sa suite du lanceur
-        # sous Windows, chemins à espaces et accents compris (« coffre d'essai é »).
-        # OBSIA-UI@main porte le faux sops .cmd et les épreuves 18-22.
+        # sous Windows, code livré dans un coffre à espaces et accents
+        # (« coffre d'essai é »). OBSIA-UI@main porte le faux sops .cmd et
+        # les épreuves 18-22.
         shell: pwsh
         env:
           PYTHONUTF8: "1"
@@ -269,7 +270,73 @@ jobs:
           $c = $LASTEXITCODE
           Pop-Location
           if ($c -ne 0) { Write-Error "la suite du lanceur a échoué (exit $c) dans le coffre livré : $code"; exit 1 }
-          Write-Host 'OK — le lanceur livré passe ses épreuves (coffre d''essai é, espaces et accents compris)'
+          Write-Host 'OK — le lanceur livré passe ses épreuves (code livré dans un coffre à espaces et accents)'
+          exit 0
+
+      - name: La verticale réelle — lancer.py démarre sur la sortie de l'amorceur
+        # M1 de la relecture #8 : la suite du lanceur est autonome ; ici,
+        # lancer.py tourne sur ce que l'amorceur a vraiment écrit —
+        # %APPDATA%\obsia\obsia-ui.env, les deux fichiers sops réels, la
+        # vraie clé age, sops.exe épinglé. Sans --appairer : jamais le jeton
+        # dans le journal de CI. La lecture passe par l'en-tête Bearer, la
+        # valeur du jeton ne s'affiche nulle part.
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $out = $env:RUNNER_TEMP
+          $code = Join-Path $out 'coffre d''essai é\PROJETS\OBSIA-UI\code'
+          if (-not (Test-Path (Join-Path $code 'lancer.py'))) {
+            Write-Error "lancer.py introuvable dans $code — l'amorçage n'a pas livré le lanceur"
+            exit 1
+          }
+          $sortie = Join-Path $out 'serveur.out'
+          $erreur = Join-Path $out 'serveur.err'
+          $p = Start-Process -FilePath 'py' -ArgumentList '-3','lancer.py' `
+                 -WorkingDirectory $code -RedirectStandardOutput $sortie `
+                 -RedirectStandardError $erreur -PassThru -NoNewWindow
+          # Le jeton se déchiffre en variable — jamais affiché, jamais dans une URL.
+          $bin = Join-Path $env:LOCALAPPDATA 'obsia\bin\sops.exe'
+          $cfg = $env:APPDATA
+          $env:SOPS_AGE_KEY_FILE = Join-Path $cfg 'sops\age\keys.txt'
+          $jeton = (& $bin decrypt --extract '["OBSIA_UI_TOKEN"]' (Join-Path $cfg 'obsia\secrets.enc.yaml')) -join ''
+          if ($LASTEXITCODE -ne 0 -or -not $jeton.Trim()) {
+            Write-Error 'jeton non déchiffrable pour la verticale réelle'
+            exit 1
+          }
+          if ($p.HasExited) {
+            Write-Error "lancer.py est sorti avant de servir (exit $($p.ExitCode))"
+            Get-Content -Raw $erreur
+            Get-Content -Raw $sortie
+            exit 1
+          }
+          # La route sous jeton, en en-tête Bearer — pas dans l'URL.
+          $statut = $null
+          foreach ($i in 1..150) {
+            if ($p.HasExited) { break }
+            try {
+              $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8080/disposition' `
+                     -Headers @{ Authorization = "Bearer $($jeton.Trim())" } -TimeoutSec 2
+              $statut = [int]$r.StatusCode
+              break
+            } catch {
+              $statut = $null
+              Start-Sleep -Milliseconds 500
+            }
+          }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if ($p.HasExited) {
+            Write-Error "le serveur lancé par lancer.py est sorti avant de répondre (exit $($p.ExitCode))"
+            Get-Content -Raw $erreur
+            exit 1
+          }
+          if ($statut -ne 200) {
+            Write-Error "la route /disposition n'a pas répondu 200 (obtenu : $statut)"
+            exit 1
+          }
+          Write-Host 'OK — lancer.py démarre sur la sortie réelle de l''amorceur, /disposition répond 200 sous jeton'
+          Remove-Variable jeton
           exit 0
 
       - name: Variante git absent — prérequis manquants
