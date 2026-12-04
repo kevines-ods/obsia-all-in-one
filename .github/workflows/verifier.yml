@@ -305,16 +305,11 @@ jobs:
             Write-Error 'jeton non déchiffrable pour la verticale réelle'
             exit 1
           }
-          if ($p.HasExited) {
-            Write-Error "lancer.py est sorti avant de servir (exit $($p.ExitCode))"
-            Get-Content -Raw $erreur
-            Get-Content -Raw $sortie
-            exit 1
-          }
-          # La route sous jeton, en en-tête Bearer — pas dans l'URL.
+          # Le critère est la ROUTE, pas le handle du lanceur : le py.exe
+          # intermédiaire a déjà rendu un exit -1 sans traceback en CI.
+          # 150 essais × 0,5 s : le serveur a 75 s pour répondre.
           $statut = $null
           foreach ($i in 1..150) {
-            if ($p.HasExited) { break }
             try {
               $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8080/disposition' `
                      -Headers @{ Authorization = "Bearer $($jeton.Trim())" } -TimeoutSec 2
@@ -325,14 +320,15 @@ jobs:
               Start-Sleep -Milliseconds 500
             }
           }
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
-          if ($p.HasExited) {
-            Write-Error "le serveur lancé par lancer.py est sorti avant de répondre (exit $($p.ExitCode))"
-            Get-Content -Raw $erreur
-            exit 1
-          }
+          # L'arbre entier (py.exe + serveur) est tué, vivant ou non.
+          taskkill /PID $p.Id /T /F 2>$null | Out-Null
           if ($statut -ne 200) {
-            Write-Error "la route /disposition n'a pas répondu 200 (obtenu : $statut)"
+            Write-Error "la route /disposition n'a pas répondu 200 sous jeton (obtenu : $statut)"
+            Write-Host "diagnostic : HasExited=$($p.HasExited) ExitCode=$($p.ExitCode)"
+            Write-Host '--- serveur.err ---'
+            Get-Content -Raw $erreur
+            Write-Host '--- serveur.out ---'
+            Get-Content -Raw $sortie
             exit 1
           }
           Write-Host 'OK — lancer.py démarre sur la sortie réelle de l''amorceur, /disposition répond 200 sous jeton'
