@@ -332,6 +332,10 @@ jobs:
             }
           }
           # L'arbre entier (py.exe + serveur) est tué, vivant ou non.
+          # HasExited lu AVANT le kill : après, il ne dirait que l'état du
+          # taskkill forcé, pas si py.exe avait déjà rendu la main pendant
+          # que le serveur tournait (question console libre, Ctrl-C mort).
+          Write-Host "avant taskkill : py.exe HasExited=$($p.HasExited)"
           taskkill /PID $p.Id /T /F 2>$null | Out-Null
           # Le port rendu, preuve que le serveur est bien mort (un processus
           # orphelin qui survivrait au taskkill tiendrait encore le port).
