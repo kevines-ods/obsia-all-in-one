@@ -41,6 +41,21 @@ usage.
 Sous Windows, les sous-agents sont refusés : l'installation se complète sans
 eux.
 
+## Mettre à jour, désinstaller
+
+Relancer `amorcer.cmd` sur une installation existante **la met à jour sans
+rien défaire** : ce qui est déjà présent est conservé — les dépôts clonés,
+les outils (sops, age), et surtout la clé age et le jeton de l'interface,
+qui ne sont **jamais régénérés** (une clé perdue rend les secrets illisibles,
+un jeton perdu casse l'appairage du téléphone). Seul le code est rejoué.
+
+Désinstaller, c'est **supprimer le dossier** que vous avez choisi à
+l'installation : le coffre reste ce qu'il est, rien d'autre n'est touché.
+Les outils (sops, age) vivent dans le dossier des outils de votre compte, la
+clé age et les secrets chiffrés dans votre dossier de configuration — les
+supprimer aussi est à votre main, une fois sûr de ne plus vouloir déchiffrer
+ces secrets-là.
+
 ## En quoi faire confiance
 
 Ce dépôt est publié sur GitHub, en TLS. Avant d'exécuter quoi que ce soit,

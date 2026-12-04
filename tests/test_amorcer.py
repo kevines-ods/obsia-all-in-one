@@ -28,6 +28,8 @@ from amorcer import (
     valider_destination,
     cloner_depot,
     sonder_machine,
+    versions_epinglees,
+    ajouter_versions_epinglees,
 )
 
 
@@ -397,8 +399,12 @@ class TestIntegration(unittest.TestCase):
                         # Les messages sont maintenant sur stderr
                         self.assertIn("Destination valide", f_err.getvalue())
                         self.assertIn("Sondage terminé", f_err.getvalue())
-                        # Le JSON est sur stdout
-                        self.assertIn('{"test": "ok"}', f_out.getvalue())
+                        # Le JSON est sur stdout, enrichi des versions épinglées
+                        # (T1.6) : le vrai versions.json du dépôt est lu.
+                        ligne = json.loads(f_out.getvalue())
+                        self.assertEqual(ligne["test"], "ok")
+                        self.assertIn("sops", ligne["versions"])
+                        self.assertIn("sha256", ligne["versions"]["sops"])
 
 
     def test_main_outils_succes(self):
@@ -502,3 +508,52 @@ class TestIntegration(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestVersionsEpinglees(unittest.TestCase):
+    """T1.6 : la ligne JSON machine porte les outils épinglés de cette plateforme."""
+
+    def setUp(self):
+        self.temp = tempfile.mkdtemp(prefix="test_versions_")
+        self.versions_path = Path(self.temp) / "versions.json"
+        self.versions_path.write_text(json.dumps({
+            "sops": {"version": "3.13.3",
+                     "linux-x64": {"sha256": "aa", "empreintes": {"sops": "aa"}},
+                     "windows-x64": {"sha256": "bb", "empreintes": {"sops.exe": "bb"}}},
+            "age": {"version": "1.1.1",
+                    "linux-x64": {"sha256": "cc", "empreintes": {"age": "cc", "age-keygen": "cc"}},
+                    "windows-x64": {"sha256": "dd", "empreintes": {"age.exe": "dd"}}},
+        }), encoding="utf-8")
+
+    def tearDown(self):
+        shutil.rmtree(self.temp, ignore_errors=True)
+
+    @mock.patch("amorcer.outils.plateforme", return_value="linux-x64")
+    def test_les_versions_de_la_plateforme_sont_lues(self, _):
+        e = versions_epinglees(self.versions_path)
+        self.assertEqual(e["sops"]["version"], "3.13.3")
+        self.assertEqual(e["sops"]["sha256"], "aa")
+        self.assertEqual(e["sops"]["empreintes"], {"sops": "aa"})
+        self.assertEqual(e["age"]["version"], "1.1.1")
+        self.assertEqual(e["age"]["empreintes"], {"age": "cc", "age-keygen": "cc"})
+
+    @mock.patch("amorcer.outils.plateforme", return_value="linux-x64")
+    def test_la_ligne_json_machine_porte_les_versions(self, _):
+        ligne = '{"schema_version": 1, "systeme": {}, "modules": []}'
+        fusion = json.loads(ajouter_versions_epinglees(ligne, self.versions_path))
+        self.assertEqual(fusion["schema_version"], 1)
+        self.assertEqual(fusion["versions"]["sops"]["sha256"], "aa")
+        # une seule ligne, aucun ajout de bruit autour
+        self.assertEqual(ajouter_versions_epinglees(ligne, self.versions_path).count("\n"), 0)
+
+    def test_fichier_absent_la_ligne_repart_telle_quelle(self):
+        ligne = '{"schema_version": 1}'
+        self.assertEqual(ajouter_versions_epinglees(ligne, Path(self.temp) / "absent.json"), ligne)
+
+    @mock.patch("amorcer.outils.plateforme", return_value="linux-x64")
+    def test_plateforme_absente_la_ligne_repart_telle_quelle(self, _):
+        path = Path(self.temp) / "autre.json"
+        path.write_text(json.dumps({"sops": {"version": "1", "windows-x64": {"sha256": "x"}}}),
+                        encoding="utf-8")
+        ligne = '{"schema_version": 1}'
+        self.assertEqual(ajouter_versions_epinglees(ligne, path), ligne)

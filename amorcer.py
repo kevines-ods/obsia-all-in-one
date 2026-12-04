@@ -764,6 +764,43 @@ LIBELLES_SECRETS = {
 ETATS_SECRETS = {"cree": ("créé", "created"), "deja-present": ("déjà présent", "already present")}
 
 
+def versions_epinglees(versions_path: Path) -> Optional[dict]:
+    """FR/EN: les outils épinglés pour CETTE plateforme (T1.6), ou None.
+
+    Le JSON machine reçu du formulaire doit dire ce que l'amorceur a épinglé :
+    pour chaque outil de ``versions.json``, la version, le SHA de l'archive et
+    les empreintes des binaires posés. Une clé absente ou un fichier illisible
+    donne ``None`` — la ligne JSON repart alors telle quelle, sans mentir.
+    """
+    try:
+        versions = json.loads(versions_path.read_text(encoding="utf-8"))
+        plat = outils.plateforme()
+        return {
+            nom: {"version": spec["version"],
+                  "sha256": spec[plat]["sha256"],
+                  "empreintes": spec[plat].get("empreintes", {})}
+            for nom, spec in versions.items()
+            if isinstance(spec, dict) and plat in spec
+        }
+    except (OSError, ValueError, KeyError, TypeError, outils.OutilNonSupporte):
+        return None
+
+
+def ajouter_versions_epinglees(sonde_json: str, versions_path: Path) -> str:
+    """FR/EN: fusionne les versions épinglées dans la ligne JSON machine.
+
+    La ligne reste une seule ligne, sur stdout — c'est elle que la machine en
+    amont lit telle quelle. Un sondage sans versions épinglées (fichier absent,
+    plateforme inconnue) repart inchangé.
+    """
+    epinglees = versions_epinglees(versions_path)
+    if not epinglees:
+        return sonde_json
+    sonde = json.loads(sonde_json)
+    sonde["versions"] = epinglees
+    return json.dumps(sonde, ensure_ascii=True)
+
+
 def preparer_secrets(coffre: Path) -> Tuple[bool, Optional[str]]:
     """FR/EN: clé age, règles sops, secrets chiffrés et réglages, HORS du coffre.
 
@@ -955,7 +992,11 @@ def main(argv: Optional[list] = None) -> int:
     
     # Imprimer le message de succès sur stderr
     print(sonde_msg, file=sys.stderr)
-    
+
+    # T1.6 : la ligne JSON machine porte aussi ce que l'amorceur a épinglé.
+    versions_path = Path(__file__).resolve().parent / "versions.json"
+    sonde_json = ajouter_versions_epinglees(sonde_json, versions_path)
+
     # m1: stdout ne porte QUE la ligne JSON
     print(sonde_json)
     

@@ -40,6 +40,20 @@ and it is done — the form is meant to be thrown away after use.
 On Windows, the subagents are refused: the installation completes without
 them.
 
+## Updating, uninstalling
+
+Running `amorcer.cmd` again on an existing installation **updates it without
+undoing anything**: what is already there is kept — the cloned repositories,
+the tools (sops, age), and above all the age key and the interface token,
+which are **never regenerated** (a lost key makes the secrets unreadable, a
+lost token breaks the phone pairing). Only the code is replayed.
+
+Uninstalling is **deleting the folder** you chose at install time: the vault
+stays as it is, nothing else is touched. The tools (sops, age) live in your
+account's tools folder, the age key and encrypted secrets in your
+configuration folder — deleting those too is up to you, once you are sure
+you never want to decrypt those secrets again.
+
 ## How to trust this
 
 This repository is published on GitHub, over TLS. Before running anything,
