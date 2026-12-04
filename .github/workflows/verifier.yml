@@ -350,6 +350,18 @@ jobs:
             Get-Content -Raw $sortie
             exit 1
           }
+          # Le 200 seul ne prouve pas QUE C'EST le serveur : le corps doit
+          # porter les clés connues de /disposition (confirmées dans le code
+          # d'OBSIA-UI, obsia_ui/disposition.py, `obtenir()` : `preset` et
+          # `colonnes` — une valeur seule, ou un autre processus qui aurait
+          # pris le port, se voient ici).
+          $corps = $null
+          try { $corps = $r.Content | ConvertFrom-Json } catch { }
+          if (-not $corps -or -not $corps.preset -or -not $corps.colonnes) {
+            Write-Error "le corps de /disposition ne porte pas les clés connues (preset, colonnes) : $corps"
+            exit 1
+          }
+          Write-Host "corps /disposition : preset=$($corps.preset), colonnes=$($corps.colonnes)"
           Write-Host "OK — lancer.py démarre sur la sortie réelle de l'amorceur, /disposition répond 200 sous jeton (port $port, processus rendu à la CI : $($p.ExitCode))"
           Remove-Variable jeton
           exit 0
