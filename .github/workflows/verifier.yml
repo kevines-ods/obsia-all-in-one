@@ -249,6 +249,29 @@ jobs:
           # pwsh termine le step sur le dernier $LASTEXITCODE : forcer exit 0
           exit 0
 
+      - name: Le lanceur livré passe ses épreuves (coffre amorcé)
+        # Étape B du fil Windows : ce que l'amorceur LIVRE se prouve — le code
+        # cloné dans le coffre fraîchement amorcé passe sa suite du lanceur
+        # sous Windows, chemins à espaces et accents compris (« coffre d'essai é »).
+        # OBSIA-UI@main porte le faux sops .cmd et les épreuves 18-22.
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $code = Join-Path $env:RUNNER_TEMP 'coffre d''essai é\PROJETS\OBSIA-UI\code'
+          if (-not (Test-Path (Join-Path $code 'tests\test_lanceur.py'))) {
+            Write-Error "tests\test_lanceur.py introuvable dans $code — l'amorçage n'a pas livré la suite du lanceur"
+            exit 1
+          }
+          Push-Location $code
+          py -3 tests\test_lanceur.py
+          $c = $LASTEXITCODE
+          Pop-Location
+          if ($c -ne 0) { Write-Error "la suite du lanceur a échoué (exit $c) dans le coffre livré : $code"; exit 1 }
+          Write-Host 'OK — le lanceur livré passe ses épreuves (coffre d''essai é, espaces et accents compris)'
+          exit 0
+
       - name: Variante git absent — prérequis manquants
         shell: pwsh
         run: |
