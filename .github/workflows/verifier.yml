@@ -293,6 +293,15 @@ jobs:
           }
           $sortie = Join-Path $out 'serveur.out'
           $erreur = Join-Path $out 'serveur.err'
+          # Le port se lit dans obsia-ui.env (la source du serveur), pas codé en dur :
+          # si l'amorceur change de port, l'étape suit au lieu de mentir.
+          $envui = Get-Content (Join-Path $cfg 'obsia\obsia-ui.env') -ErrorAction SilentlyContinue
+          $lignePort = $envui | Where-Object { $_ -match '^\s*OBSIA_UI_PORT\s*=\s*\d+\s*$' } | Select-Object -First 1
+          if (-not $lignePort) {
+            Write-Error 'OBSIA_UI_PORT introuvable dans obsia-ui.env — impossible de cibler le serveur'
+            exit 1
+          }
+          $port = ($lignePort -replace '^\s*OBSIA_UI_PORT\s*=\s*', '').Trim()
           $p = Start-Process -FilePath 'py' -ArgumentList '-3','lancer.py' `
                  -WorkingDirectory $code -RedirectStandardOutput $sortie `
                  -RedirectStandardError $erreur -PassThru -NoNewWindow
@@ -305,13 +314,15 @@ jobs:
             Write-Error 'jeton non déchiffrable pour la verticale réelle'
             exit 1
           }
+          # Masqué : même si un journal l'échappait, la CI ne le porterait pas.
+          Write-Host "::add-mask::$($jeton.Trim())"
           # Le critère est la ROUTE, pas le handle du lanceur : le py.exe
           # intermédiaire a déjà rendu un exit -1 sans traceback en CI.
           # 150 essais × 0,5 s : le serveur a 75 s pour répondre.
           $statut = $null
           foreach ($i in 1..150) {
             try {
-              $r = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8080/disposition' `
+              $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/disposition" `
                      -Headers @{ Authorization = "Bearer $($jeton.Trim())" } -TimeoutSec 2
               $statut = [int]$r.StatusCode
               break
@@ -322,6 +333,14 @@ jobs:
           }
           # L'arbre entier (py.exe + serveur) est tué, vivant ou non.
           taskkill /PID $p.Id /T /F 2>$null | Out-Null
+          # Le port rendu, preuve que le serveur est bien mort (un processus
+          # orphelin qui survivrait au taskkill tiendrait encore le port).
+          Start-Sleep -Milliseconds 500
+          $encore = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+          if ($encore) {
+            Write-Error 'le port est encore en écoute après taskkill — un processus du serveur survit'
+            exit 1
+          }
           if ($statut -ne 200) {
             Write-Error "la route /disposition n'a pas répondu 200 sous jeton (obtenu : $statut)"
             Write-Host "diagnostic : HasExited=$($p.HasExited) ExitCode=$($p.ExitCode)"
@@ -331,7 +350,7 @@ jobs:
             Get-Content -Raw $sortie
             exit 1
           }
-          Write-Host 'OK — lancer.py démarre sur la sortie réelle de l''amorceur, /disposition répond 200 sous jeton'
+          Write-Host "OK — lancer.py démarre sur la sortie réelle de l'amorceur, /disposition répond 200 sous jeton (port $port, processus rendu à la CI : $($p.ExitCode))"
           Remove-Variable jeton
           exit 0
 
