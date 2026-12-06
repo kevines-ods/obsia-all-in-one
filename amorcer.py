@@ -760,8 +760,12 @@ LIBELLES_SECRETS = {
     "secrets_commun": ("secrets communs", "shared secrets"),
     "secrets_service": ("secrets du service", "service secrets"),
     "reglages": ("réglages", "settings"),
+    "cle_modele": ("clé du modèle", "model key"),
+    "moteur": ("adresse du moteur", "engine URL"),
 }
-ETATS_SECRETS = {"cree": ("créé", "created"), "deja-present": ("déjà présent", "already present")}
+ETATS_SECRETS = {"cree": ("créé", "created"), "deja-present": ("déjà présent", "already present"),
+                 "ecrite": ("écrite", "written"), "absente": ("absente", "absent"),
+                 "ignoree-existant": ("ignorée, fichier existant", "ignored, existing file")}
 
 
 def versions_epinglees(versions_path: Path) -> Optional[dict]:
@@ -801,15 +805,18 @@ def ajouter_versions_epinglees(sonde_json: str, versions_path: Path) -> str:
     return json.dumps(sonde, ensure_ascii=True)
 
 
-def preparer_secrets(coffre: Path) -> Tuple[bool, Optional[str]]:
+def preparer_secrets(coffre: Path, moteur_url: str = "", cle: str = "") -> Tuple[bool, Optional[str]]:
     """FR/EN: clé age, règles sops, secrets chiffrés et réglages, HORS du coffre.
 
-    Rien d'existant n'est écrasé. Un message FR/EN par élément sur stderr, sans
-    jamais de valeur secrète. En cas d'échec, renvoie (False, message).
+    ``moteur_url`` et ``cle`` ne sont transmises qu'à la création des fichiers
+    concernés. Rien d'existant n'est écrasé. Un message FR/EN par élément sur
+    stderr, sans jamais de valeur secrète (la clé n'y figure ni en clair ni
+    chiffrée). En cas d'échec, renvoie (False, message).
     """
     config = magasin_secrets.dossier_config()
     try:
-        etat = magasin_secrets.preparer(config, outils.dossier_outils(), coffre)
+        etat = magasin_secrets.preparer(config, outils.dossier_outils(), coffre,
+                                        moteur_url=moteur_url, cle=cle)
     except (magasin_secrets.SecretsError, OSError) as e:
         return False, msg("secrets_echec", str(e))
     for cle, valeur in etat.items():

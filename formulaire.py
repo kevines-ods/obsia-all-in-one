@@ -144,6 +144,26 @@ def _section_systeme(systeme):
             '<dl>%s</dl></section>' % "\n".join(lignes))
 
 
+def _a_controle(texte):
+    """Vrai si la chaîne porte un caractère de contrôle (ou DEL)."""
+    return any(ord(c) < 32 or ord(c) == 127 for c in texte)
+
+
+def _moteur_url_valide(valeur):
+    """Vide, ou http/https avec un hôte, ≤ 2048 car., sans contrôle ni espace."""
+    if not valeur:
+        return True
+    if len(valeur) > 2048 or _a_controle(valeur) or any(c.isspace() for c in valeur):
+        return False
+    p = urlparse(valeur)
+    return p.scheme in ("http", "https") and bool(p.hostname)
+
+
+def _cle_valide(valeur):
+    """≤ 4096 car., aucun caractère de contrôle."""
+    return len(valeur) <= 4096 and not _a_controle(valeur)
+
+
 def _construire_page(sonde, action_form):
     """La page HTML complète du formulaire, tout en échappé."""
     modules = sonde.get("modules")
@@ -155,12 +175,21 @@ def _construire_page(sonde, action_form):
 
     corps_modules = "\n".join(_ligne_module(i, m) for i, m in enumerate(modules))
     action_e = html.escape(action_form, quote=True)
+    champs_moteur = (
+        '<fieldset><legend>Moteur de modèles (facultatif)</legend>'
+        '<p><label for="moteur_url">Adresse du moteur (compatible OpenAI)</label><br>'
+        '<input type="url" name="moteur_url" id="moteur_url" '
+        'placeholder="http://127.0.0.1:8090/v1" size="48"></p>'
+        '<p><label for="cle">Clé d\'API (facultative)</label><br>'
+        '<input type="password" name="cle" id="cle" autocomplete="off" size="48"></p>'
+        '</fieldset>')
     section_modules = (
         '<section aria-label="modules"><h2>Modules</h2>'
         '<form method="post" action="%s">'
         '<ul>%s</ul>'
+        '%s'
         '<p><button type="submit">Installer</button></p>'
-        '</form></section>' % (action_e, corps_modules))
+        '</form></section>' % (action_e, corps_modules, champs_moteur))
 
     return (
         '<!DOCTYPE html>\n'
@@ -309,12 +338,17 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form):
             ``None`` (400). Doublons retirés ; les ``essentiel`` sont toujours
             ajoutés ; l'ordre est celui de la sonde.
             """
+            champs = parse_qs(corps.decode("utf-8", "replace"))
             noms = {m.get("name") for m in self._modules_sonde
                     if isinstance(m, dict)}
-            envoyes = parse_qs(corps.decode("utf-8", "replace")).get("module", [])
+            envoyes = champs.get("module", [])
             for valeur in envoyes:
                 if valeur not in noms:
                     return None
+            moteur_url = champs.get("moteur_url", [""])[0]
+            cle = champs.get("cle", [""])[0]
+            if not _moteur_url_valide(moteur_url) or not _cle_valide(cle):
+                return None
             coches = set(envoyes)
             liste = []
             for m in self._modules_sonde:
@@ -322,7 +356,7 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form):
                     continue
                 if m.get("name") in coches or m.get("essentiel"):
                     liste.append(m.get("name"))
-            return liste
+            return {"modules": liste, "moteur_url": moteur_url, "cle": cle}
 
         def do_POST(self):
             if not self._host_autorise():
@@ -335,9 +369,9 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form):
             if not self._verifie_acces():
                 self._reponse(403, "text/plain; charset=utf-8", "Accès refusé.")
                 return
-            liste = self._liste_modules_validee(corps)
-            if liste is None:
-                self._reponse(400, "text/plain; charset=utf-8", "Module inconnu.")
+            choix = self._liste_modules_validee(corps)
+            if choix is None:
+                self._reponse(400, "text/plain; charset=utf-8", "Requête invalide.")
                 return
             with self._etat.verrou:
                 if self._etat.termine:
@@ -346,7 +380,7 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form):
                     return
                 self._etat.termine = True
             try:
-                ok, message = self._appliquer(liste)
+                ok, message = self._appliquer(choix)
             except Exception as e:
                 # Ni le message brut ni la trace ne sortent : ils peuvent
                 # porter des chemins. Le nom de l'exception suffit.
@@ -387,7 +421,8 @@ def demarrer(sonde_json, appliquer):
     """Démarrer le formulaire et renvoyer ``(url, serveur)``.
 
     ``sonde_json`` est la chaîne JSON de ``--sonder --json`` ; ``appliquer`` est
-    la fonction injectée ``appliquer(modules: list[str]) -> tuple[bool, str]``,
+    la fonction injectée ``appliquer(choix) -> tuple[bool, str]`` avec
+    ``choix = {"modules": [...], "moteur_url": str, "cle": str}``,
     appelée UNE fois après un POST valide. Ce module ne lance aucun
     sous-processus et ne connaît aucun chemin. Le serveur est lié à 127.0.0.1
     sur un port aléatoire (port 0) et tourne en arrière-plan ; ``url`` porte le

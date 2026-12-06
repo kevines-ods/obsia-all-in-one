@@ -18,6 +18,7 @@ in clear or printed.
 
 Bibliothèque standard + les binaires sops/age installés par ``outils.py``.
 """
+import json
 import os
 import secrets
 import shlex
@@ -29,6 +30,8 @@ from typing import Dict
 NOM_SERVICE = "obsia-ui"
 TEMOIN_DU_SERVICE = "OBSIA_FICHIER_DE_SERVICE"
 VARIABLE_JETON = "OBSIA_UI_TOKEN"
+VARIABLE_CLE_MODELE = "OBSIA_UI_OPENAI_API_KEY"
+VARIABLE_BASE_URL = "OBSIA_UI_OPENAI_BASE_URL"
 
 # Réglages non secrets écrits dans obsia-ui.env (jamais de jeton ni de clé).
 # Les noms sont ceux que lit OBSIA-UI (obsia_ui/config.py) ; la CI le vérifie
@@ -186,12 +189,13 @@ def _chiffrer(config: Path, dossier_outils: Path, nom: str, valeurs: Dict[str, s
     return "cree"
 
 
-def ecrire_env(config: Path, coffre: Path) -> str:
+def ecrire_env(config: Path, coffre: Path, moteur_url: str = "") -> str:
     """FR/EN: écrit ``obsia-ui.env`` (réglages NON secrets) seulement s'il n'existe pas.
 
     Les valeurs sont entre guillemets shell (``shlex.quote``) : le chemin du
     coffre peut porter espaces et accents, et le fichier est aussi sourcé par
-    le lanceur bash.
+    le lanceur bash. ``OBSIA_UI_OPENAI_BASE_URL`` n'est ajoutée qu'à la création,
+    si ``moteur_url`` est non vide.
     """
     env = Path(config) / "obsia" / "obsia-ui.env"
     if env.exists():
@@ -200,15 +204,29 @@ def ecrire_env(config: Path, coffre: Path) -> str:
     lignes = ["# Réglages d'OBSIA-UI — aucun secret ici (jeton et clés : fichiers sops).",
               "# OBSIA-UI settings — no secret here (token and keys: sops files)."]
     reglages = dict(REGLAGES, OBSIA_VAULT_PATH=str(Path(coffre)))
+    if moteur_url:
+        reglages[VARIABLE_BASE_URL] = moteur_url
     lignes += [f"{nom}={shlex.quote(valeur)}" for nom, valeur in reglages.items()]
     _ecrire_atomique(env, ("\n".join(lignes) + "\n").encode("utf-8"))
     return "cree"
 
 
-def preparer(config: Path, dossier_outils: Path, coffre: Path) -> Dict[str, str]:
+def _etat_facultatif(cree_ou_existant: str, valeur_fournie: bool) -> str:
+    """FR/EN: « ecrite » à la création avec valeur, « ignoree-existant » si le
+    fichier existait, « absente » sinon — jamais la valeur elle-même."""
+    if cree_ou_existant == "deja-present":
+        return "ignoree-existant"
+    return "ecrite" if valeur_fournie else "absente"
+
+
+def preparer(config: Path, dossier_outils: Path, coffre: Path,
+             moteur_url: str = "", cle: str = "") -> Dict[str, str]:
     """FR/EN: clé age → règles → secrets commun et service → réglages.
 
-    Renvoie l'état de chaque élément (« cree » / « deja-present »), jamais une valeur.
+    ``moteur_url`` et ``cle`` ne sont écrits qu'à la CRÉATION du fichier
+    concerné (jamais dans un fichier existant). Renvoie l'état de chaque
+    élément (« cree » / « deja-present » / « ecrite » / « ignoree-existant » /
+    « absente »), jamais une valeur.
     """
     config = Path(config)
     etat = {}
@@ -216,7 +234,14 @@ def preparer(config: Path, dossier_outils: Path, coffre: Path) -> Dict[str, str]
     etat["regles"] = ecrire_regles_sops(config, publique)
     etat["secrets_commun"] = _chiffrer(config, dossier_outils, "secrets.enc.yaml",
                                        {VARIABLE_JETON: secrets.token_urlsafe(32)})
-    etat["secrets_service"] = _chiffrer(config, dossier_outils, f"{NOM_SERVICE}.secrets.enc.yaml",
-                                        {TEMOIN_DU_SERVICE: NOM_SERVICE})
-    etat["reglages"] = ecrire_env(config, coffre)
+    valeurs_service = {TEMOIN_DU_SERVICE: NOM_SERVICE}
+    if cle:
+        # json.dumps produit un scalaire YAML valide (échappe tout) : la clé
+        # passe telle quelle à sops, sans clair sur le disque.
+        valeurs_service[VARIABLE_CLE_MODELE] = json.dumps(cle)
+    etat["secrets_service"] = _chiffrer(config, dossier_outils,
+                                        f"{NOM_SERVICE}.secrets.enc.yaml", valeurs_service)
+    etat["cle_modele"] = _etat_facultatif(etat["secrets_service"], bool(cle))
+    etat["reglages"] = ecrire_env(config, coffre, moteur_url)
+    etat["moteur"] = _etat_facultatif(etat["reglages"], bool(moteur_url))
     return etat

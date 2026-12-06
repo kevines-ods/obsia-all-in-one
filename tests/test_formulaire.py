@@ -94,6 +94,12 @@ class _BaseFormulaire(unittest.TestCase):
         self.assertIsNotNone(m, "pas de <input> dans le bloc")
         return m.group(0)
 
+    def _post(self, url, corps_texte, host=None):
+        corps = corps_texte.encode("utf-8")
+        if host is None:
+            return self._requete(url, method="POST", corps=corps)
+        return self._requete_host(url, host, method="POST", corps=corps)[:2]
+
     def _requete_host(self, url, host_envoye, method="GET", corps=None):
         """Une requête brute vers 127.0.0.1, avec l'en-tête Host imposé.
 
@@ -376,8 +382,8 @@ class _Enregistreur:
         self.resultat = resultat
         self.appels = []
 
-    def __call__(self, modules):
-        self.appels.append(list(modules))
+    def __call__(self, choix):
+        self.appels.append(choix)
         return self.resultat
 
 
@@ -462,19 +468,13 @@ class FormulaireHtmlTests(_BaseFormulaire):
 
 
 class EnvoiPostTests(_BaseFormulaire):
-    def _post(self, url, corps_texte, host=None):
-        corps = corps_texte.encode("utf-8")
-        if host is None:
-            return self._requete(url, method="POST", corps=corps)
-        return self._requete_host(url, host, method="POST", corps=corps)[:2]
-
     def test_post_valide_applique_une_fois_ordre_sonde(self):
         appli = _Enregistreur()
         url, serveur = self._demarrer(SONE_TEXTES, appli)
         try:
             code, corps = self._post(url, "module=obsia-ui&module=moteur-local")
             self.assertEqual(code, 200, corps)
-            self.assertEqual(appli.appels, [["obsia", "obsia-ui", "moteur-local"]])
+            self.assertEqual(appli.appels, [{"modules": ["obsia", "obsia-ui", "moteur-local"], "moteur_url": "", "cle": ""}])
         finally:
             formulaire.arreter(serveur)
 
@@ -484,7 +484,7 @@ class EnvoiPostTests(_BaseFormulaire):
         try:
             code, _ = self._post(url, "module=obsia-ui&module=obsia-ui&module=obsia")
             self.assertEqual(code, 200)
-            self.assertEqual(appli.appels, [["obsia", "obsia-ui"]])
+            self.assertEqual(appli.appels, [{"modules": ["obsia", "obsia-ui"], "moteur_url": "", "cle": ""}])
         finally:
             formulaire.arreter(serveur)
 
@@ -498,7 +498,7 @@ class EnvoiPostTests(_BaseFormulaire):
             # Le serveur tourne encore : un POST valide passe après le 400.
             code, _ = self._post(url, "module=obsia-ui")
             self.assertEqual(code, 200)
-            self.assertEqual(appli.appels, [["obsia", "obsia-ui"]])
+            self.assertEqual(appli.appels, [{"modules": ["obsia", "obsia-ui"], "moteur_url": "", "cle": ""}])
         finally:
             formulaire.arreter(serveur)
 
@@ -601,6 +601,101 @@ class EnvoiPostTests(_BaseFormulaire):
         self.assertNotIn("<b>grave</b>", corps)
         self.assertEqual(formulaire.attendre(serveur, 5), (False, "Échec <b>grave</b>"))
         formulaire.arreter(serveur)
+
+
+class ChampsMoteurEtCleTests(_BaseFormulaire):
+    def test_champs_presents(self):
+        url, serveur = self._demarrer()
+        try:
+            _, corps = self._requete(url)
+            self.assertIn('type="url"', corps)
+            self.assertIn('name="moteur_url"', corps)
+            self.assertIn('placeholder="http://127.0.0.1:8090/v1"', corps)
+            self.assertIn("Adresse du moteur (compatible OpenAI)", corps)
+            self.assertIn('type="password"', corps)
+            self.assertIn('name="cle"', corps)
+            self.assertIn('autocomplete="off"', corps)
+            self.assertIn("Clé d'API (facultative)", corps)
+            self.assertNotIn("<script", corps)
+        finally:
+            formulaire.arreter(serveur)
+
+
+class ValidationMoteurEtCleTests(_BaseFormulaire):
+    def test_appliquer_recoit_le_dict_complet(self):
+        appli = _Enregistreur()
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        try:
+            code, _ = self._post(url, "module=obsia-ui&moteur_url=http://127.0.0.1:8090/v1&cle=sk-test-123")
+            self.assertEqual(code, 200)
+            self.assertEqual(appli.appels, [{"modules": ["obsia", "obsia-ui"],
+                                             "moteur_url": "http://127.0.0.1:8090/v1",
+                                             "cle": "sk-test-123"}])
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_moteur_url_invalide_400(self):
+        appli = _Enregistreur()
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        try:
+            for mauvaise in ("ftp://example.com/v1", "http://exa mple.com",
+                             "http://\n", "http://", "x" * 2049):
+                code, _ = self._post(url, "module=obsia&moteur_url=" +
+                                     urllib.parse.quote(mauvaise, safe=""))
+                self.assertEqual(code, 400, "moteur_url=%r" % mauvaise)
+            self.assertEqual(appli.appels, [])
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_cle_avec_controle_400(self):
+        appli = _Enregistreur()
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        try:
+            code, _ = self._post(url, "module=obsia&cle=abc%00def")
+            self.assertEqual(code, 400)
+            self.assertEqual(appli.appels, [])
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_cle_jAMAIS_dans_les_reponses(self):
+        # La clé n'apparaît dans aucune réponse : page de résultat, erreur,
+        # ni exception (le nom seul est transmis). Ni dans attendre().
+        la_cle = "sk-SUPERSECRET-ne-doit-pas-fuir-123"
+
+        def applique_qui_leve(choix):
+            raise RuntimeError("boom " + choix["cle"])
+
+        url, serveur = self._demarrer(SONE_TEXTES, applique_qui_leve)
+        code, corps = self._post(url, "module=obsia&cle=" + urllib.parse.quote(la_cle))
+        self.assertEqual(code, 200)
+        self.assertNotIn(la_cle, corps)
+        self.assertNotIn("boom", corps)
+        resultat = formulaire.attendre(serveur, 5)
+        self.assertEqual(resultat[0], False)
+        self.assertNotIn(la_cle, resultat[1])
+        formulaire.arreter(serveur)
+
+        appli = _Enregistreur()
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        try:
+            code, corps = self._post(url, "module=obsia&cle=" + urllib.parse.quote(la_cle))
+            self.assertEqual(code, 200)
+            self.assertNotIn(la_cle, corps)
+            code, corps = self._post2(url)  # 409 après installation
+            self.assertNotIn(la_cle, corps)
+        finally:
+            formulaire.arreter(serveur)
+
+    def _post2(self, url):
+        # Le serveur peut déjà être arrêté (auto-arrêt) : aucune réponse non plus.
+        req = urllib.request.Request(url, method="POST", data=b"module=obsia")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.getcode(), r.read().decode("utf-8")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8")
+        except (urllib.error.URLError, OSError):
+            return None, ""
 
 
 if __name__ == "__main__":

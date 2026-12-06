@@ -173,7 +173,10 @@ class MagasinReelTests(unittest.TestCase):
 
     def test_creation_complete(self):
         resultat, sortie = self._preparer()
-        self.assertEqual(set(resultat.values()), {"cree"})
+        for cle in ("cle_age", "regles", "secrets_commun", "secrets_service", "reglages"):
+            self.assertEqual(resultat[cle], "cree", cle)
+        self.assertEqual(resultat["cle_modele"], "absente")
+        self.assertEqual(resultat["moteur"], "absente")
         cle = self.cfg / "sops" / "age" / "keys.txt"
         self.assertTrue(cle.is_file())
         if not sys.platform.startswith("win"):
@@ -203,7 +206,10 @@ class MagasinReelTests(unittest.TestCase):
                     self.cfg / "obsia" / "obsia-ui.env"]
         avant = {f: (_empreinte(f), f.stat().st_mtime_ns) for f in fichiers}
         resultat, _ = self._preparer()
-        self.assertEqual(set(resultat.values()), {"deja-present"})
+        for cle in ("cle_age", "regles", "secrets_commun", "secrets_service", "reglages"):
+            self.assertEqual(resultat[cle], "deja-present", cle)
+        self.assertEqual(resultat["cle_modele"], "ignoree-existant")
+        self.assertEqual(resultat["moteur"], "ignoree-existant")
         self.assertEqual(avant, {f: (_empreinte(f), f.stat().st_mtime_ns) for f in fichiers})
 
     def test_cle_existante_gardee(self):
@@ -222,6 +228,57 @@ class MagasinReelTests(unittest.TestCase):
         restes = [p.name for p in (self.cfg / "obsia").iterdir() if "partiel" in p.name]
         restes += [p.name for p in (self.cfg / "sops" / "age").iterdir() if "partiel" in p.name]
         self.assertEqual(restes, [])
+
+    def _preparer_avec(self, moteur_url="", cle=""):
+        return magasin_secrets.preparer(self.cfg, self._bin, self.cfg / "coffre",
+                                        moteur_url=moteur_url, cle=cle)
+
+    def _extraire(self, fichier, variable):
+        sops = self._bin / ("sops.exe" if sys.platform.startswith("win") else "sops")
+        env = dict(os.environ, SOPS_AGE_KEY_FILE=str(self.cfg / "sops" / "age" / "keys.txt"))
+        r = subprocess.run([str(sops), "decrypt", "--extract",
+                            json.dumps([variable]), str(self.cfg / "obsia" / fichier)],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, magasin_secrets._derniere_ligne(r.stderr))
+        return r.stdout.strip()
+
+    def test_cle_modele_et_moteur_ecrits_a_la_creation(self):
+        la_cle = "sk-test-avec-\"guillemets\"-et-\\-backslash"
+        resultat = self._preparer_avec("http://127.0.0.1:8090/v1", la_cle)
+        self.assertEqual(resultat["cle_modele"], "ecrite")
+        self.assertEqual(resultat["moteur"], "ecrite")
+        # La valeur déchiffrée est exactement la clé (sérialisée par json.dumps
+        # dans le YAML clair, lue telle quelle par sops).
+        self.assertEqual(self._extraire("obsia-ui.secrets.enc.yaml",
+                                        "OBSIA_UI_OPENAI_API_KEY"), la_cle)
+        env = (self.cfg / "obsia" / "obsia-ui.env").read_text(encoding="utf-8")
+        self.assertIn("OBSIA_UI_OPENAI_BASE_URL=http://127.0.0.1:8090/v1", env)
+        self.assertNotIn(la_cle, env)
+        self.assertNotIn(la_cle, (self.cfg / "obsia" / "obsia-ui.secrets.enc.yaml")
+                         .read_text(encoding="utf-8"))
+
+    def test_sans_cle_ni_moteur_absentes(self):
+        resultat = self._preparer_avec()
+        self.assertEqual(resultat["cle_modele"], "absente")
+        self.assertEqual(resultat["moteur"], "absente")
+        self.assertNotIn("OBSIA_UI_OPENAI_API_KEY",
+                         (self.cfg / "obsia" / "obsia-ui.secrets.enc.yaml")
+                         .read_text(encoding="utf-8"))
+        env = (self.cfg / "obsia" / "obsia-ui.env").read_text(encoding="utf-8")
+        self.assertNotIn("OBSIA_UI_OPENAI_BASE_URL", env)
+
+    def test_fichiers_existants_non_modifies(self):
+        self._preparer_avec("http://127.0.0.1:8090/v1", "sk-premiere-cle")
+        service = self.cfg / "obsia" / "obsia-ui.secrets.enc.yaml"
+        env = self.cfg / "obsia" / "obsia-ui.env"
+        avant = (_empreinte(service), _empreinte(env))
+        resultat = self._preparer_avec("http://autre:9999/v1", "sk-seconde-cle")
+        self.assertEqual(resultat["cle_modele"], "ignoree-existant")
+        self.assertEqual(resultat["moteur"], "ignoree-existant")
+        self.assertEqual((_empreinte(service), _empreinte(env)), avant)
+        # La première clé est toujours celle du fichier, pas la seconde.
+        self.assertEqual(self._extraire("obsia-ui.secrets.enc.yaml",
+                                        "OBSIA_UI_OPENAI_API_KEY"), "sk-premiere-cle")
 
 
 if __name__ == "__main__":
