@@ -212,7 +212,7 @@ def ecrire_env(config: Path, coffre: Path, moteur_url: str = "") -> str:
 
 
 def _etat_facultatif(cree_ou_existant: str, valeur_fournie: bool) -> str:
-    """FR/EN: « ecrive » à la création avec valeur, « ignoree-existant » si le
+    """FR/EN: « ecrite » à la création avec valeur, « ignoree-existant » si le
     fichier existait, « absente » sinon — jamais la valeur elle-même."""
     if cree_ou_existant == "deja-present":
         return "ignoree-existant"
@@ -225,7 +225,7 @@ def preparer(config: Path, dossier_outils: Path, coffre: Path,
 
     ``moteur_url`` et ``cle`` ne sont écrits qu'à la CRÉATION du fichier
     concerné (jamais dans un fichier existant). Renvoie l'état de chaque
-    élément (« cree » / « deja-present » / « ecrive » / « ignoree-existant » /
+    élément (« cree » / « deja-present » / « ecrite » / « ignoree-existant » /
     « absente »), jamais une valeur.
     """
     config = Path(config)
