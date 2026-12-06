@@ -1,22 +1,34 @@
-"""formulaire — formulaire d'installation en lecture seule, sur localhost.
+"""formulaire — formulaire d'installation, sur localhost.
 
 FR: Sert la page HTML du formulaire d'installation, construite à partir de la
 chaîne JSON de ``--sonder --json`` (celle que ``sonder_machine()`` obtient dans
-``amorcer.py``). Lecture seule par principe : n'écrit rien sur disque, ne
-traite aucun POST (405), ne tient aucun état (ni session, ni fichier de
-réponses). Un jeton, exigé dans l'URL (``/?t=<jeton>``) et valable pour toute
-la vie du serveur (rechargement de page inclus), protège l'accès ; seul
-l'adresse 127.0.0.1 est admise.
+``amorcer.py``), et traite l'envoi des choix (POST). Aucun écriture disque,
+aucun état persistant (ni session, ni fichier de réponses) : le seul état est
+en mémoire, le temps de la vie du serveur. Un jeton, exigé dans l'URL
+(``/?t=<jeton>``) et valable pour toute la vie du serveur (rechargement de page
+inclus), protège l'accès ; seul l'adresse 127.0.0.1 est admise. Le POST est
+validé strictement (chaque module doit exister dans la sonde) puis transmis UNE
+fois à la fonction ``appliquer`` injectée par l'appelant ; après un POST valide,
+la page de résultat est servie puis le serveur s'arrête de lui-même (une seule
+installation par serveur : un second POST reçoit 409).
 
-EN: Serves the read-only installation form, built from the ``--sonder --json``
-probe string (the one ``sonder_machine()`` captures in ``amorcer.py``). Read
-only by design: writes nothing to disk, handles no POST (405), keeps no state
-(no session, no response file). A token in the URL (``/?t=<token>``), valid
-for the server's whole lifetime (page reload included), guards access; only
-127.0.0.1 is accepted.
+EN: Serves the installation form, built from the ``--sonder --json`` probe
+string (the one ``sonder_machine()`` captures in ``amorcer.py``), and handles
+the submission (POST). No disk writes, no persistent state (no session, no
+response file): the only state is in memory, for the server's lifetime. A token
+in the URL (``/?t=<token>``), valid for the server's whole lifetime (page reload
+included), guards access; only 127.0.0.1 is accepted. The POST is strictly
+validated (each module must exist in the probe) then handed over ONCE to the
+caller-injected ``appliquer`` function; after a valid POST, the result page is
+served then the server shuts itself down (one install per server: a second POST
+gets 409).
 
-FR: T2.1 — pas de branchement dans ``main()`` d'``amorcer.py`` (c'est T2.4).
-EN: T2.1 — not yet wired into ``amorcer.py`` ``main()`` (that is T2.4).
+FR: T2.2 — ``demarrer(sonde_json, appliquer)`` reçoit la fonction d'application
+injectée ; formulaire.py ne lance aucun sous-processus et ne connaît aucun
+chemin. Pas encore de branchement dans ``main()`` d'``amorcer.py`` (c'est T2.4).
+EN: T2.2 — ``demarrer(sonde_json, appliquer)`` takes the injected apply
+function; formulaire.py launches no subprocess and knows no path. Not yet
+wired into ``amorcer.py`` ``main()`` (that is T2.4).
 """
 
 import html
@@ -58,33 +70,47 @@ _SYSTEME = (
 )
 
 
-def _libelle_module(m):
-    """Le texte FR d'un module : le libellé de l'installeur s'il est là, sinon le nom.
+def _textes_fr(m):
+    """``(description, question)`` FR d'un module, toujours deux chaînes.
 
-    Le JSON de sonde ne porte aujourd'hui que ``name`` ; les ``description`` et
-    ``question`` de l'installeur apparaîtront quand le schéma les ajoutera.
+    Toute clé absente ou valeur non-str devient "" : jamais d'exception, le
+    repli se fait côté affichage.
     """
-    return m.get("description") or m.get("question") or m.get("name") or ""
+    textes = m.get("textes") if isinstance(m, dict) else None
+    fr = textes.get("fr") if isinstance(textes, dict) else None
+    if not isinstance(fr, dict):
+        fr = {}
+    description = fr.get("description")
+    question = fr.get("question")
+    return (description if isinstance(description, str) else "",
+            question if isinstance(question, str) else "")
 
 
 def _ligne_module(index, m):
     """La ligne HTML d'un module, tout en échappé.
 
-    Un module ``essentiel`` est affiché fixe : coché et non modifiable. Un autre
-    module est coché sauf si la sonde est « absent » (verdict faux).
+    Le titre est la question FR, sinon la description, sinon le nom ; la
+    description est reprise en sous-texte si elle n'est pas déjà le titre.
+    Un module ``essentiel`` est affiché fixe : coché et non modifiable. Un
+    autre module est coché sauf si la sonde est « absent » (verdict faux).
     """
     nom = m.get("name") or ""
     essentiel = bool(m.get("essentiel"))
     verdict = m.get("verdict")
     requiert = m.get("requiert") or []
+    description, question = _textes_fr(m)
 
     nom_e = html.escape(nom, quote=True)
-    titre = html.escape(_libelle_module(m), quote=False)
+    titre = question or description or nom
+    titre_e = html.escape(titre, quote=False)
+    sous_texte = ""
+    if description and description != titre:
+        sous_texte = ' <span class="description">%s</span>' % html.escape(description, quote=False)
 
     cochee = essentiel or (verdict is not False)
     etat = _ETATS.get(verdict, "indécidable")
 
-    attributes = 'type="checkbox" name="modules" value="%s" id="mod-%d"' % (nom_e, index)
+    attributes = 'type="checkbox" name="module" value="%s" id="mod-%d"' % (nom_e, index)
     if cochee:
         attributes += " checked"
     if essentiel:
@@ -98,8 +124,8 @@ def _ligne_module(index, m):
     classe = "module essentiel" if essentiel else "module"
     return ('<li class="%s" data-nom="%s">'
             '<input %s>'
-            '<label for="mod-%d"><strong>%s</strong>%s</label>'
-            '</li>' % (classe, nom_e, attributes, index, titre, detail))
+            '<label for="mod-%d"><strong>%s</strong>%s%s</label>'
+            '</li>' % (classe, nom_e, attributes, index, titre_e, sous_texte, detail))
 
 
 def _section_systeme(systeme):
@@ -118,7 +144,7 @@ def _section_systeme(systeme):
             '<dl>%s</dl></section>' % "\n".join(lignes))
 
 
-def _construire_page(sonde):
+def _construire_page(sonde, action_form):
     """La page HTML complète du formulaire, tout en échappé."""
     modules = sonde.get("modules")
     if not isinstance(modules, list):
@@ -128,8 +154,13 @@ def _construire_page(sonde):
         systeme = {}
 
     corps_modules = "\n".join(_ligne_module(i, m) for i, m in enumerate(modules))
-    section_modules = ('<section aria-label="modules"><h2>Modules</h2>'
-                       '<ul>%s</ul></section>' % corps_modules)
+    action_e = html.escape(action_form, quote=True)
+    section_modules = (
+        '<section aria-label="modules"><h2>Modules</h2>'
+        '<form method="post" action="%s">'
+        '<ul>%s</ul>'
+        '<p><button type="submit">Installer</button></p>'
+        '</form></section>' % (action_e, corps_modules))
 
     return (
         '<!DOCTYPE html>\n'
@@ -143,20 +174,57 @@ def _construire_page(sonde):
         '<h1>Installation d\'OBSIA</h1>\n'
         '%s\n'
         '%s\n'
-        '<p>Formulaire en lecture seule : les réponses prises en compte à '
-        'l\'étape suivante.</p>\n'
         '</main>\n'
         '</body>\n'
         '</html>\n'
     ) % (_section_systeme(systeme), section_modules)
 
 
-def _fabrique_handler(sonde, jeton):
-    """Fabrique la classe de requête pour cette instance (``sonde`` + ``jeton``)."""
+def _construire_resultat(ok, message):
+    """La page de résultat servie après un POST valide, tout en échappé."""
+    titre = "Installation terminée." if ok else "Échec de l'installation."
+    return (
+        '<!DOCTYPE html>\n'
+        '<html lang="fr">\n'
+        '<head>\n'
+        '<meta charset="utf-8">\n'
+        '<title>Installation d\'OBSIA</title>\n'
+        '</head>\n'
+        '<body>\n'
+        '<main>\n'
+        '<h1>%s</h1>\n'
+        '<p>%s</p>\n'
+        '</main>\n'
+        '</body>\n'
+        '</html>\n'
+    ) % (html.escape(titre, quote=False), html.escape(message, quote=False))
+
+
+class _Etat:
+    """L'état en mémoire d'une instance : une seule installation par serveur."""
+
+    def __init__(self):
+        self.verrou = threading.Lock()
+        self.termine = False
+        self.resultat = None  # (ok, message) une fois l'installation faite
+        self.evenement = threading.Event()
+
+
+def _fabrique_handler(sonde, jeton, appliquer, etat, action_form):
+    """Fabrique la classe de requête pour cette instance."""
 
     class FormulaireHandler(BaseHTTPRequestHandler):
         _jeton = jeton
         _sonde = sonde
+        _appliquer = staticmethod(appliquer)
+        _etat = etat
+        _action_form = action_form
+
+        @property
+        def _modules_sonde(self):
+            """Les modules de la sonde sous forme de liste (ou liste vide)."""
+            modules = self._sonde.get("modules")
+            return modules if isinstance(modules, list) else []
 
         def _jeton_de_la_requete(self):
             """Le paramètre ``t`` de la requête, ou ``None`` s'il est absent."""
@@ -222,10 +290,74 @@ def _fabrique_handler(sonde, jeton):
             if not self._verifie_acces():
                 self._reponse(403, "text/plain; charset=utf-8", "Accès refusé.")
                 return
-            self._reponse(200, "text/html; charset=utf-8", _construire_page(self._sonde))
+            self._reponse(200, "text/html; charset=utf-8",
+                          _construire_page(self._sonde, self._action_form))
+
+        def _lire_corps(self):
+            """Lit le corps borné, ou renvoie le code d'erreur (413)."""
+            longueur = self._longueur_corps()
+            if longueur > _LIMITE_CORPS:
+                return 413
+            if longueur > 0:
+                return self.rfile.read(longueur)
+            return b""
+
+        def _liste_modules_validee(self, corps):
+            """Valide le corps urlencoded et renvoie la liste des modules.
+
+            Chaque ``module`` doit être un name présent dans la sonde, sinon
+            ``None`` (400). Doublons retirés ; les ``essentiel`` sont toujours
+            ajoutés ; l'ordre est celui de la sonde.
+            """
+            noms = {m.get("name") for m in self._modules_sonde
+                    if isinstance(m, dict)}
+            envoyes = parse_qs(corps.decode("utf-8", "replace")).get("module", [])
+            for valeur in envoyes:
+                if valeur not in noms:
+                    return None
+            coches = set(envoyes)
+            liste = []
+            for m in self._modules_sonde:
+                if not isinstance(m, dict):
+                    continue
+                if m.get("name") in coches or m.get("essentiel"):
+                    liste.append(m.get("name"))
+            return liste
+
+        def do_POST(self):
+            if not self._host_autorise():
+                self._reponse(403, "text/plain; charset=utf-8", "Accès refusé.")
+                return
+            corps = self._lire_corps()
+            if corps == 413:
+                self._reponse(413, "text/plain; charset=utf-8", "Corps trop volumineux.")
+                return
+            if not self._verifie_acces():
+                self._reponse(403, "text/plain; charset=utf-8", "Accès refusé.")
+                return
+            liste = self._liste_modules_validee(corps)
+            if liste is None:
+                self._reponse(400, "text/plain; charset=utf-8", "Module inconnu.")
+                return
+            with self._etat.verrou:
+                if self._etat.termine:
+                    self._reponse(409, "text/plain; charset=utf-8",
+                                  "Installation déjà demandée.")
+                    return
+                self._etat.termine = True
+            ok, message = self._appliquer(liste)
+            with self._etat.verrou:
+                self._etat.resultat = (ok, message)
+                self._etat.evenement.set()
+            self._reponse(200, "text/html; charset=utf-8",
+                          _construire_resultat(ok, message))
+            # Le serveur s'arrête de lui-même, depuis un autre thread :
+            # appeler shutdown() depuis le thread du handler bloquerait.
+            threading.Thread(target=arreter, args=(self.server,),
+                             name="formulaire-arret", daemon=True).start()
 
         def _methode_non_autorisee(self):
-            """Tout ce qui n'est pas une lecture : refusé, lecture seule (T2.1)."""
+            """PUT/DELETE/PATCH restent refusés (405)."""
             if not self._host_autorise():
                 self._reponse(403, "text/plain; charset=utf-8", "Accès refusé.")
                 return
@@ -235,7 +367,6 @@ def _fabrique_handler(sonde, jeton):
                 return
             self._reponse(405, "text/plain; charset=utf-8", "Méthode non autorisée.")
 
-        do_POST = _methode_non_autorisee
         do_PUT = _methode_non_autorisee
         do_DELETE = _methode_non_autorisee
         do_PATCH = _methode_non_autorisee
@@ -247,23 +378,45 @@ def _fabrique_handler(sonde, jeton):
     return FormulaireHandler
 
 
-def demarrer(sonde_json):
+def demarrer(sonde_json, appliquer):
     """Démarrer le formulaire et renvoyer ``(url, serveur)``.
 
-    ``sonde_json`` est la chaîne JSON de ``--sonder --json``. Le serveur est lié
-    à 127.0.0.1 sur un port aléatoire (port 0) et tourne en arrière-plan ;
-    ``url`` porte le jeton d'accès, valable pour toute la vie du serveur
-    (rechargement de page inclus). Arrêter : ``arreter(serveur)``.
+    ``sonde_json`` est la chaîne JSON de ``--sonder --json`` ; ``appliquer`` est
+    la fonction injectée ``appliquer(modules: list[str]) -> tuple[bool, str]``,
+    appelée UNE fois après un POST valide. Ce module ne lance aucun
+    sous-processus et ne connaît aucun chemin. Le serveur est lié à 127.0.0.1
+    sur un port aléatoire (port 0) et tourne en arrière-plan ; ``url`` porte le
+    jeton d'accès, valable pour toute la vie du serveur (rechargement de page
+    inclus). Après un POST valide, le serveur s'arrête de lui-même. Arrêter
+    sinon : ``arreter(serveur)`` ; attendre la fin : ``attendre(serveur, delai)``.
     """
     sonde = json.loads(sonde_json)
     jeton = secrets.token_urlsafe()
-    serveur = ThreadingHTTPServer(("127.0.0.1", 0), _fabrique_handler(sonde, jeton))
+    etat = _Etat()
+    serveur = ThreadingHTTPServer(("127.0.0.1", 0),
+                                  _fabrique_handler(sonde, jeton, appliquer, etat,
+                                                    "/?t=%s" % jeton))
+    serveur._etat = etat
     port = serveur.server_address[1]
     thread = threading.Thread(target=serveur.serve_forever, name="formulaire",
                               daemon=True)
     thread.start()
     url = "http://127.0.0.1:%d/?t=%s" % (port, jeton)
     return url, serveur
+
+
+def attendre(serveur, delai=10.0):
+    """Attendre la fin de l'installation côté appelant.
+
+    Renvoie le résultat ``(ok, message)`` si le serveur s'est arrêté après un
+    POST valide dans le délai, sinon ``None``.
+    """
+    etat = getattr(serveur, "_etat", None)
+    if etat is None:
+        return None
+    if etat.evenement.wait(delai):
+        return etat.resultat
+    return None
 
 
 def arreter(serveur):

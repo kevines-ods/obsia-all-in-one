@@ -49,6 +49,12 @@ SONE = json.dumps({
 class _BaseFormulaire(unittest.TestCase):
     """Helpers de requête et de lecture du HTML, partagés par les suites."""
 
+    def _demarrer(self, sonde=SONE, appliquer=None):
+        """``demarrer`` avec une fonction ``appliquer`` par défaut bidon."""
+        if appliquer is None:
+            appliquer = lambda modules: (True, "OK")
+        return formulaire.demarrer(sonde, appliquer)
+
     def _requete(self, url, method="GET", corps=None):
         """Une requête vers le serveur ; renvoie ``(code, corps_en_utf8)``."""
         req = urllib.request.Request(url, method=method)
@@ -66,7 +72,7 @@ class _BaseFormulaire(unittest.TestCase):
 
     def _page_servie(self):
         """La page HTML réellement servie (200), serveur arrêté à la sortie."""
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             code, corps = self._requete(url)
             self.assertEqual(code, 200)
@@ -116,7 +122,7 @@ class _BaseFormulaire(unittest.TestCase):
 
 class AccesReseauTests(_BaseFormulaire):
     def test_403_sans_jeton(self):
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             u = urllib.parse.urlparse(url)
             sans = "%s://%s/" % (u.scheme, u.netloc)
@@ -126,7 +132,7 @@ class AccesReseauTests(_BaseFormulaire):
             formulaire.arreter(serveur)
 
     def test_403_jeton_mauvais(self):
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             u = urllib.parse.urlparse(url)
             mauvais = "%s://%s/?t=jeton-qui-n-existe-pas" % (u.scheme, u.netloc)
@@ -136,7 +142,7 @@ class AccesReseauTests(_BaseFormulaire):
             formulaire.arreter(serveur)
 
     def test_200_avec_jeton(self):
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             code, corps = self._requete(url)
             self.assertEqual(code, 200)
@@ -144,16 +150,28 @@ class AccesReseauTests(_BaseFormulaire):
         finally:
             formulaire.arreter(serveur)
 
-    def test_post_405(self):
-        url, serveur = formulaire.demarrer(SONE)
+    def test_post_sans_jeton_403(self):
+        # Un POST sans jeton est refusé comme un GET sans jeton.
+        url, serveur = self._demarrer()
         try:
-            code, _ = self._requete(url, method="POST", corps=b"modules=obsia")
-            self.assertEqual(code, 405)
+            u = urllib.parse.urlparse(url)
+            sans = "%s://%s/" % (u.scheme, u.netloc)
+            code, _ = self._requete(sans, method="POST", corps=b"module=obsia")
+            self.assertEqual(code, 403)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_post_host_etranger_403(self):
+        url, serveur = self._demarrer()
+        try:
+            code, _corps, _h = self._requete_host(url, "evil.example",
+                                                  method="POST", corps=b"module=obsia")
+            self.assertEqual(code, 403)
         finally:
             formulaire.arreter(serveur)
 
     def test_autres_methodes_405(self):
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             for methode in ("PUT", "DELETE", "PATCH"):
                 code, _ = self._requete(url, method=methode)
@@ -162,7 +180,7 @@ class AccesReseauTests(_BaseFormulaire):
             formulaire.arreter(serveur)
 
     def test_liaison_127_0_0_1(self):
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             self.assertEqual(serveur.server_address[0], "127.0.0.1")
             self.assertTrue(url.startswith("http://127.0.0.1:"))
@@ -172,7 +190,7 @@ class AccesReseauTests(_BaseFormulaire):
             formulaire.arreter(serveur)
 
     def test_arret_propriete(self):
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         formulaire.arreter(serveur)
         # Le socket d'écoute est fermé : plus aucune connexion n'aboutit.
         with self.assertRaises(urllib.error.URLError):
@@ -181,7 +199,7 @@ class AccesReseauTests(_BaseFormulaire):
     def test_403_host_etranger(self):
         # Anti DNS rebinding : un Host autre que 127.0.0.1:<port> ou
         # localhost:<port> est refusé, même si le trafic part bien de 127.0.0.1.
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             code, _corps, _h = self._requete_host(url, "evil.example")
             self.assertEqual(code, 403)
@@ -190,7 +208,7 @@ class AccesReseauTests(_BaseFormulaire):
 
     def test_403_host_autre_port(self):
         # Même en boucle, un port déclaré dans le Host qui ne correspond pas → 403.
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             u = urllib.parse.urlparse(url)
             code, _corps, _h = self._requete_host(url, "127.0.0.1:%d" % (u.port + 1))
@@ -200,7 +218,7 @@ class AccesReseauTests(_BaseFormulaire):
 
     def test_200_host_localhost(self):
         # localhost:<port> est admis, en plus de 127.0.0.1:<port>.
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             u = urllib.parse.urlparse(url)
             code, corps, _h = self._requete_host(url, "localhost:%d" % u.port)
@@ -211,7 +229,7 @@ class AccesReseauTests(_BaseFormulaire):
 
     def test_413_corps_trop_volumineux(self):
         # Plus de 64 Kio de charge utile → 413, sans lire le corps.
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             u = urllib.parse.urlparse(url)
             base = "%s://%s/" % (u.scheme, u.netloc)
@@ -222,12 +240,12 @@ class AccesReseauTests(_BaseFormulaire):
 
     def test_413_limite_exacte(self):
         # 64 Kio pile → pas 413 (lecture seule : 405) ; juste au-dessus → 413.
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             u = urllib.parse.urlparse(url)
             base = "%s://%s/" % (u.scheme, u.netloc)
             code_limite, _ = self._requete(base, method="POST", corps=b"x" * (64 * 1024))
-            self.assertEqual(code_limite, 405)
+            self.assertEqual(code_limite, 403)  # 64 Kio pile : lu, mais jeton absent
             code_audela, _ = self._requete(base, method="POST", corps=b"x" * (64 * 1024 + 1))
             self.assertEqual(code_audela, 413)
         finally:
@@ -266,10 +284,10 @@ class AucunEcritureTests(_BaseFormulaire):
         # après un GET et un POST.
         dossier = _os.path.dirname(_os.path.abspath(formulaire.__file__))
         avant = set(_os.listdir(dossier))
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             self._requete(url)
-            self._requete(url, method="POST", corps=b"modules=obsia")
+            self._requete(url, method="POST", corps=b"module=obsia")
         finally:
             formulaire.arreter(serveur)
         apres = set(_os.listdir(dossier))
@@ -285,7 +303,7 @@ _CSP_ATTENDU = ("default-src 'none'; style-src 'unsafe-inline'; "
 
 class EnTetesSecuriteTests(_BaseFormulaire):
     def test_en_tetes_sur_la_page_200(self):
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             req = urllib.request.Request(url, method="GET")
             with urllib.request.urlopen(req, timeout=5) as r:
@@ -302,7 +320,7 @@ class EnTetesSecuriteTests(_BaseFormulaire):
     def test_en_tetes_sur_refus_403(self):
         # Les en-têtes de sécurité sont posés sur TOUTES les réponses, pas
         # seulement sur la page 200 : un refus (403) les porte aussi.
-        url, serveur = formulaire.demarrer(SONE)
+        url, serveur = self._demarrer()
         try:
             u = urllib.parse.urlparse(url)
             sans = "%s://%s/" % (u.scheme, u.netloc)
@@ -333,6 +351,218 @@ class DocumentationTests(_BaseFormulaire):
             self.assertNotIn("one-time", doc)
         self.assertIn("vie du serveur", formulaire.__doc__)
         self.assertIn("vie du serveur", formulaire.demarrer.__doc__)
+
+
+#: Une sonde avec textes FR, et un module sans textes / avec textes non-str.
+SONE_TEXTES = json.dumps({
+    "schema_version": 1,
+    "systeme": {"nom_distribution": "Debian 12"},
+    "modules": [
+        {"name": "obsia", "essentiel": True, "requiert": [], "verdict": True,
+         "textes": {"fr": {"description": "Le socle <b>", "question": "Installer le socle ?"}}},
+        {"name": "obsia-ui", "essentiel": False, "requiert": ["obsia"], "verdict": False,
+         "textes": {"fr": {"description": "L'interface.", "question": ""}}},
+        {"name": "moteur-local", "essentiel": False, "requiert": [], "verdict": None},
+        {"name": "etrange", "essentiel": False, "requiert": [], "verdict": None,
+         "textes": {"fr": {"description": 123, "question": ["x"]}}},
+    ],
+})
+
+
+class _Enregistreur:
+    """Une fonction ``appliquer`` qui enregistre ses appels."""
+
+    def __init__(self, resultat=(True, "Installation terminée.")):
+        self.resultat = resultat
+        self.appels = []
+
+    def __call__(self, modules):
+        self.appels.append(list(modules))
+        return self.resultat
+
+
+class TextesFrTests(_BaseFormulaire):
+    def test_question_en_titre_description_en_sous_texte(self):
+        url, serveur = self._demarrer(SONE_TEXTES)
+        try:
+            code, corps = self._requete(url)
+            self.assertEqual(code, 200)
+            bloc = self._bloc_module(corps, "obsia")
+            self.assertIn("<strong>Installer le socle ?</strong>", bloc)
+            self.assertIn("Le socle &lt;b&gt;", bloc)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_repli_sur_description_puis_nom(self):
+        url, serveur = self._demarrer(SONE_TEXTES)
+        try:
+            _, corps = self._requete(url)
+            # question vide -> description en titre, pas de sous-texte doublon.
+            bloc_ui = self._bloc_module(corps, "obsia-ui")
+            self.assertIn("<strong>L'interface.</strong>", bloc_ui)
+            # sans textes du tout -> le name.
+            bloc_ml = self._bloc_module(corps, "moteur-local")
+            self.assertIn("<strong>moteur-local</strong>", bloc_ml)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_textes_non_str_sans_exception(self):
+        url, serveur = self._demarrer(SONE_TEXTES)
+        try:
+            code, corps = self._requete(url)
+            self.assertEqual(code, 200)
+            bloc = self._bloc_module(corps, "etrange")
+            self.assertIn("<strong>etrange</strong>", bloc)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_textes_fr_echappes(self):
+        url, serveur = self._demarrer(SONE_TEXTES)
+        try:
+            _, corps = self._requete(url)
+            self.assertNotIn("<b>", corps)
+            self.assertIn("&lt;b&gt;", corps)
+        finally:
+            formulaire.arreter(serveur)
+
+
+class FormulaireHtmlTests(_BaseFormulaire):
+    def test_form_post_action_jeton(self):
+        url, serveur = self._demarrer()
+        try:
+            _, corps = self._requete(url)
+            jeton = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["t"][0]
+            action = "/?t=%s" % jeton
+            self.assertIn('<form method="post" action="%s">' % html.escape(action, quote=True),
+                          corps)
+            self.assertIn('type="submit"', corps)
+            self.assertIn("Installer", corps)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_cases_nommees_module(self):
+        url, serveur = self._demarrer()
+        try:
+            _, corps = self._requete(url)
+            for nom in ("obsia", "obsia-ui", "moteur-local"):
+                bloc = self._bloc_module(corps, nom)
+                entree = self._input_dans(bloc)
+                self.assertIn('name="module"', entree)
+                self.assertIn('value="%s"' % html.escape(nom, quote=True), entree)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_pas_de_javascript(self):
+        url, serveur = self._demarrer()
+        try:
+            _, corps = self._requete(url)
+            self.assertNotIn("<script", corps)
+        finally:
+            formulaire.arreter(serveur)
+
+
+class EnvoiPostTests(_BaseFormulaire):
+    def _post(self, url, corps_texte, host=None):
+        corps = corps_texte.encode("utf-8")
+        if host is None:
+            return self._requete(url, method="POST", corps=corps)
+        return self._requete_host(url, host, method="POST", corps=corps)[:2]
+
+    def test_post_valide_applique_une_fois_ordre_sonde(self):
+        appli = _Enregistreur()
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        try:
+            code, corps = self._post(url, "module=obsia-ui&module=moteur-local")
+            self.assertEqual(code, 200, corps)
+            self.assertEqual(appli.appels, [["obsia", "obsia-ui", "moteur-local"]])
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_doublons_retires_et_essentiel_toujours_present(self):
+        appli = _Enregistreur()
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        try:
+            code, _ = self._post(url, "module=obsia-ui&module=obsia-ui&module=obsia")
+            self.assertEqual(code, 200)
+            self.assertEqual(appli.appels, [["obsia", "obsia-ui"]])
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_module_inconnu_400_sans_appliquer(self):
+        appli = _Enregistreur()
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        try:
+            code, _ = self._post(url, "module=obsia&module=inconnu")
+            self.assertEqual(code, 400)
+            self.assertEqual(appli.appels, [])
+            # Le serveur tourne encore : un POST valide passe après le 400.
+            code, _ = self._post(url, "module=obsia-ui")
+            self.assertEqual(code, 200)
+            self.assertEqual(appli.appels, [["obsia", "obsia-ui"]])
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_post_sans_jeton_403_sans_appliquer(self):
+        appli = _Enregistreur()
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        try:
+            u = urllib.parse.urlparse(url)
+            sans = "%s://%s/" % (u.scheme, u.netloc)
+            code, _ = self._requete(sans, method="POST", corps=b"module=obsia")
+            self.assertEqual(code, 403)
+            self.assertEqual(appli.appels, [])
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_post_mauvais_host_403(self):
+        appli = _Enregistreur()
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        try:
+            code, _ = self._post(url, "module=obsia", host="evil.example")
+            self.assertEqual(code, 403)
+            self.assertEqual(appli.appels, [])
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_deuxieme_post_409(self):
+        # Drapeau « installation déjà demandée » posé (le serveur tourne
+        # encore) : tout POST valide reçoit 409, appliquer n'est pas rappelé.
+        appli = _Enregistreur()
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        try:
+            serveur._etat.termine = True
+            code, _ = self._post(url, "module=obsia-ui")
+            self.assertEqual(code, 409)
+            self.assertEqual(appli.appels, [])
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_serveur_s_arrete_apres_post_et_attendre(self):
+        appli = _Enregistreur((True, "Terminé."))
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        code, _ = self._post(url, "module=obsia-ui")
+        self.assertEqual(code, 200)
+        resultat = formulaire.attendre(serveur, 5)
+        self.assertEqual(resultat, (True, "Terminé."))
+        with self.assertRaises((urllib.error.URLError, OSError, http.client.HTTPException)):
+            urllib.request.urlopen(url, timeout=3)
+
+    def test_attendre_renvoie_none_si_rien(self):
+        url, serveur = self._demarrer()
+        try:
+            self.assertIsNone(formulaire.attendre(serveur, 0.2))
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_echec_appliquer_message_echappe(self):
+        appli = _Enregistreur((False, "Échec <b>grave</b>"))
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        code, corps = self._post(url, "module=obsia-ui")
+        self.assertEqual(code, 200)
+        self.assertIn("Échec &lt;b&gt;grave&lt;/b&gt;", corps)
+        self.assertNotIn("<b>grave</b>", corps)
+        self.assertEqual(formulaire.attendre(serveur, 5), (False, "Échec <b>grave</b>"))
+        formulaire.arreter(serveur)
 
 
 if __name__ == "__main__":
