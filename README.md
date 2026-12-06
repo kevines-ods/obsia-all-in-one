@@ -1,6 +1,6 @@
 # OBSIA All In One
 
-**Status: T1.2 — starter: creates vault, clones OBSIA + OBSIA-UI, probes machine.**
+**Status: T2.4 — guided install: vault, clones, machine probe, web form to choose modules, install, secrets.**
 
 [Français](README.fr.md) | **English**
 
@@ -34,8 +34,15 @@ is still required to clone OBSIA).
 
 ## What you get
 
-A one-off form, for a single user, on localhost. You fill it in, you install,
-and it is done — the form is meant to be thrown away after use.
+After the probe, `amorcer.py` opens a one-off form on localhost (URL printed
+on stderr, browser opened when possible): you tick the modules — and can give
+an OpenAI-compatible engine address and an optional API key, stored encrypted
+only — then the install runs and the server stops by itself. The form is meant
+to be thrown away after use.
+
+For CI and scripts, `python3 amorcer.py DEST --sans-formulaire` skips the form
+and installs the probe's default modules (detected ones plus the essential
+ones). Exit codes: 9 = form timeout (30 min), 10 = module install failed.
 
 On Windows, the subagents are refused: the installation completes without
 them.

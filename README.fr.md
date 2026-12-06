@@ -1,6 +1,6 @@
 # OBSIA All In One
 
-**État : T1.2 — amorceur : crée le coffre, clone OBSIA + OBSIA-UI, sonde la machine.**
+**État : T2.4 — installation guidée : coffre, clones, sonde, formulaire web de choix des modules, installation, secrets.**
 
 [English](README.md) | **Français**
 
@@ -34,9 +34,17 @@ comment installer git (git reste requis pour cloner OBSIA).
 
 ## Ce que vous obtenez
 
-Un formulaire jetable, pour un utilisateur, sur localhost. Vous le remplissez,
-vous installez, c'est fini — le formulaire est fait pour être jeté après
+Après la sonde, `amorcer.py` ouvre un formulaire jetable sur localhost (URL
+affichée sur stderr, navigateur ouvert si possible) : vous cochez les modules
+— et pouvez donner une adresse de moteur compatible OpenAI et une clé d'API
+facultative, conservée chiffrée seulement — puis l'installation se lance et le
+serveur s'arrête de lui-même. Le formulaire est fait pour être jeté après
 usage.
+
+Pour la CI et les scripts, `python3 amorcer.py DEST --sans-formulaire` saute
+le formulaire et installe les modules par défaut de la sonde (détectés plus
+essentiels). Codes de sortie : 9 = délai du formulaire dépassé (30 min),
+10 = échec de l'installation des modules.
 
 Sous Windows, les sous-agents sont refusés : l'installation se complète sans
 eux.

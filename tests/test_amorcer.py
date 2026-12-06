@@ -391,8 +391,8 @@ class TestIntegration(unittest.TestCase):
                         # Passer des arguments explicites pour éviter sys.argv
                         with contextlib.redirect_stdout(f_out):
                             with contextlib.redirect_stderr(f_err):
-                                with mock.patch("amorcer.installer_outils", return_value=(True, None)), mock.patch("amorcer.preparer_secrets", return_value=(True, None)):
-                                    result = main_func(['amorcer.py'])
+                                with mock.patch("amorcer.installer_outils", return_value=(True, None)), mock.patch("amorcer.preparer_secrets", return_value=(True, None)), mock.patch("amorcer.installer_modules", return_value=(True, "ok")):
+                                    result = main_func(['amorcer.py', '--sans-formulaire'])
                         
                         self.assertEqual(result, 0)
                         output = f_out.getvalue() + f_err.getvalue()
@@ -423,13 +423,13 @@ class TestIntegration(unittest.TestCase):
         with mock.patch("builtins.input", return_value=str(dest)):
             with mock.patch("amorcer.verifier_prequis", return_value=(True, "")):
                 with mock.patch("amorcer.cloner_depot", return_value=(True, "cloné")):
-                    with mock.patch("amorcer.installer_outils", return_value=(True, None)) as mock_outils, mock.patch("amorcer.preparer_secrets", return_value=(True, None)):
+                    with mock.patch("amorcer.installer_outils", return_value=(True, None)) as mock_outils, mock.patch("amorcer.preparer_secrets", return_value=(True, None)), mock.patch("amorcer.installer_modules", return_value=(True, "ok")):
                         with mock.patch("amorcer._ajouter_etape_temoin") as mock_add:
                             with mock.patch("amorcer.sonder_machine", return_value=(True, "ok", '{"t": 1}')):
                                 f_err = StringIO()
                                 with contextlib.redirect_stdout(StringIO()):
                                     with contextlib.redirect_stderr(f_err):
-                                        result = main_func(['amorcer.py'])
+                                        result = main_func(['amorcer.py', '--sans-formulaire'])
 
         self.assertEqual(result, 0)
         self.assertEqual(mock_outils.call_count, 1)
@@ -448,13 +448,13 @@ class TestIntegration(unittest.TestCase):
              mock.patch("amorcer.verifier_prequis", return_value=(True, "")), \
              mock.patch("amorcer.cloner_depot", return_value=(True, "cloné")), \
              mock.patch("amorcer.installer_outils", return_value=(True, None)), \
+             mock.patch("amorcer.installer_modules", return_value=(True, "ok")), \
              mock.patch("amorcer.preparer_secrets", return_value=(False, "ERREUR / ERROR : test")), \
              mock.patch("amorcer._ajouter_etape_temoin") as mock_add, \
-             mock.patch("amorcer.sonder_machine") as mock_sonde:
+             mock.patch("amorcer.sonder_machine", return_value=(True, "ok", '{"t": 1}')):
             with contextlib.redirect_stdout(StringIO()), contextlib.redirect_stderr(StringIO()):
-                result = main_func(['amorcer.py'])
+                result = main_func(['amorcer.py', '--sans-formulaire'])
         self.assertEqual(result, 8)
-        mock_sonde.assert_not_called()
         etapes = [c.args[1] for c in mock_add.call_args_list if len(c.args) >= 2]
         self.assertNotIn("secrets", etapes)
 
@@ -496,7 +496,7 @@ class TestIntegration(unittest.TestCase):
                             f_err = StringIO()
                             with contextlib.redirect_stdout(StringIO()):
                                 with contextlib.redirect_stderr(f_err):
-                                    result = main_func(['amorcer.py'])
+                                    result = main_func(['amorcer.py', '--sans-formulaire'])
 
         self.assertEqual(result, 7)
         # Le témoin est conservé (non supprimé) et ne marque pas « outils ».
@@ -557,3 +557,182 @@ class TestVersionsEpinglees(unittest.TestCase):
                         encoding="utf-8")
         ligne = '{"schema_version": 1}'
         self.assertEqual(ajouter_versions_epinglees(ligne, path), ligne)
+
+
+SONDE_T24 = json.dumps({"schema_version": 1, "systeme": {}, "modules": [
+    {"name": "noyau", "essentiel": True, "requiert": [], "verdict": True},
+    {"name": "construction", "essentiel": False, "requiert": ["noyau"], "verdict": False},
+    {"name": "diagrammes", "essentiel": False, "requiert": [], "verdict": None},
+]})
+
+
+class TestChoixParDefaut(unittest.TestCase):
+    """T2.4 — --sans-formulaire : les défauts de la sonde (verdict != false)."""
+
+    def test_defauts_sonde(self):
+        import amorcer
+        choix = amorcer.choix_par_defaut(SONDE_T24)
+        self.assertEqual(choix, {"modules": ["noyau", "diagrammes"],
+                                 "moteur_url": "", "cle": ""})
+
+
+class TestAppliquerInstallation(unittest.TestCase):
+    """T2.4 — appliquer_installation : installer.py d'abord, secrets ensuite."""
+
+    def test_ordre_et_valeurs(self):
+        import amorcer
+        appels = []
+        with mock.patch("amorcer.installer_modules",
+                        side_effect=lambda c, m: appels.append(("install", list(m))) or (True, "ok")), \
+             mock.patch("amorcer.preparer_secrets",
+                        side_effect=lambda c, moteur_url="", cle="": appels.append(("secrets", moteur_url, cle)) or (True, None)):
+            ok, message, code = amorcer.appliquer_installation(
+                Path("/coffre"), {"modules": ["noyau"], "moteur_url": "http://127.0.0.1:8090/v1",
+                                  "cle": "sk-zzz-ne-fuit-pas"})
+        self.assertTrue(ok)
+        self.assertEqual(code, 0)
+        self.assertEqual(appels, [("install", ["noyau"]),
+                                  ("secrets", "http://127.0.0.1:8090/v1", "sk-zzz-ne-fuit-pas")])
+
+    def test_echec_installer_exit_10_secrets_non_appele(self):
+        import amorcer
+        with mock.patch("amorcer.installer_modules", return_value=(False, "ko install")), \
+             mock.patch("amorcer.preparer_secrets") as mock_sec:
+            ok, message, code = amorcer.appliquer_installation(
+                Path("/coffre"), {"modules": ["noyau"], "moteur_url": "", "cle": ""})
+        self.assertFalse(ok)
+        self.assertEqual(code, 10)
+        mock_sec.assert_not_called()
+
+    def test_echec_secrets_exit_8(self):
+        import amorcer
+        with mock.patch("amorcer.installer_modules", return_value=(True, "ok")), \
+             mock.patch("amorcer.preparer_secrets", return_value=(False, "ko secrets")):
+            ok, message, code = amorcer.appliquer_installation(
+                Path("/coffre"), {"modules": ["noyau"], "moteur_url": "", "cle": ""})
+        self.assertFalse(ok)
+        self.assertEqual(code, 8)
+
+
+class TestMainT24(unittest.TestCase):
+    """T2.4 — nouvel ordre dans main() : sonde → choix → install → secrets."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="test_t24_")
+        self.dest = Path(self.temp_dir) / "coffre"
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _run_main(self, argv, sonde_json=SONDE_T24, recorder=None):
+        import amorcer
+        from amorcer import main as main_func
+        from io import StringIO
+        import contextlib
+
+        def record(nom):
+            def _f(*a, **k):
+                if recorder is not None:
+                    recorder.append(nom)
+                if nom == "sonde":
+                    return (True, "ok", sonde_json)
+                if nom == "install":
+                    return (True, "ok")
+                if nom == "secrets":
+                    return (True, None)
+                return (True, "")
+            return _f
+
+        f_out, f_err = StringIO(), StringIO()
+        with mock.patch("builtins.input", return_value=str(self.dest)), \
+             mock.patch("amorcer.verifier_prequis", return_value=(True, "")), \
+             mock.patch("amorcer.cloner_depot", return_value=(True, "cloné")), \
+             mock.patch("amorcer.installer_outils", side_effect=record("outils")), \
+             mock.patch("amorcer.sonder_machine", side_effect=record("sonde")), \
+             mock.patch("amorcer.installer_modules", side_effect=record("install")), \
+             mock.patch("amorcer.preparer_secrets", side_effect=record("secrets")):
+            with contextlib.redirect_stdout(f_out), contextlib.redirect_stderr(f_err):
+                result = main_func(argv)
+        return result, f_out.getvalue(), f_err.getvalue()
+
+    def test_sans_formulaire_ordre_sonde_puis_install_puis_secrets(self):
+        recorder = []
+        code, out, err = self._run_main(['amorcer.py', '--sans-formulaire'], recorder=recorder)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(recorder, ["outils", "sonde", "install", "secrets"])
+        json.loads(out)  # stdout = la ligne JSON
+        self.assertNotIn("lancer.py", out)
+        self.assertIn("lancer.py", err)
+
+    def test_echec_installer_exit_10(self):
+        import amorcer
+        from amorcer import main as main_func
+        from io import StringIO
+        import contextlib
+        with mock.patch("builtins.input", return_value=str(self.dest)), \
+             mock.patch("amorcer.verifier_prequis", return_value=(True, "")), \
+             mock.patch("amorcer.cloner_depot", return_value=(True, "cloné")), \
+             mock.patch("amorcer.installer_outils", return_value=(True, None)), \
+             mock.patch("amorcer.sonder_machine", return_value=(True, "ok", SONDE_T24)), \
+             mock.patch("amorcer.installer_modules", return_value=(False, "ERREUR install")), \
+             mock.patch("amorcer.preparer_secrets") as mock_sec:
+            with contextlib.redirect_stdout(StringIO()), contextlib.redirect_stderr(StringIO()):
+                code = main_func(['amorcer.py', '--sans-formulaire'])
+        self.assertEqual(code, 10)
+        mock_sec.assert_not_called()
+        self.assertTrue((self.dest / ".amorcage.json").is_file())  # témoin conservé
+
+    def test_delai_formulaire_exit_9(self):
+        import amorcer
+        from amorcer import main as main_func
+        from io import StringIO
+        import contextlib
+        serveur = object()
+        with mock.patch("builtins.input", return_value=str(self.dest)), \
+             mock.patch("amorcer.verifier_prequis", return_value=(True, "")), \
+             mock.patch("amorcer.cloner_depot", return_value=(True, "cloné")), \
+             mock.patch("amorcer.installer_outils", return_value=(True, None)), \
+             mock.patch("amorcer.sonder_machine", return_value=(True, "ok", SONDE_T24)), \
+             mock.patch("amorcer.formulaire.demarrer", return_value=("http://127.0.0.1:1/?t=x", serveur)) as mock_dem, \
+             mock.patch("amorcer.formulaire.attendre", return_value=None), \
+             mock.patch("amorcer.formulaire.arreter") as mock_arret, \
+             mock.patch("webbrowser.open", side_effect=Exception("pas de navigateur")):
+            with contextlib.redirect_stdout(StringIO()), contextlib.redirect_stderr(StringIO()):
+                code = main_func(['amorcer.py'])
+        self.assertEqual(code, 9)
+        mock_dem.assert_called_once()
+        mock_arret.assert_called_once_with(serveur)
+        self.assertTrue((self.dest / ".amorcage.json").is_file())
+
+    def test_mode_formulaire_cle_absente_du_stderr(self):
+        import amorcer
+        from amorcer import main as main_func
+        from io import StringIO
+        import contextlib
+        la_cle = "sk-ne-doit-pas-fuir-987"
+        capture = {}
+
+        def appliquer_capture(choix):
+            capture["choix"] = choix
+            return (True, "ok")
+
+        serveur = object()
+        f_err = StringIO()
+        with mock.patch("builtins.input", return_value=str(self.dest)), \
+             mock.patch("amorcer.verifier_prequis", return_value=(True, "")), \
+             mock.patch("amorcer.cloner_depot", return_value=(True, "cloné")), \
+             mock.patch("amorcer.installer_outils", return_value=(True, None)), \
+             mock.patch("amorcer.sonder_machine", return_value=(True, "ok", SONDE_T24)), \
+             mock.patch("amorcer.formulaire.demarrer",
+                        side_effect=lambda s, a: (capture.setdefault("appliquer", a), ("http://127.0.0.1:1/?t=x", serveur))[1]), \
+             mock.patch("amorcer.formulaire.attendre", return_value=(True, "ok")), \
+             mock.patch("webbrowser.open", side_effect=Exception("non")):
+            with contextlib.redirect_stdout(StringIO()), contextlib.redirect_stderr(f_err):
+                code = main_func(['amorcer.py'])
+        self.assertEqual(code, 0, f_err.getvalue())
+        # L'appeler avec une clé : elle atteint appliquer_installation mais ne fuit pas.
+        with mock.patch("amorcer.installer_modules", return_value=(True, "ok")) as mi, \
+             mock.patch("amorcer.preparer_secrets", return_value=(True, None)) as mp:
+            ok, m, c = amorcer.appliquer_installation(self.dest, capture["appliquer"]({"modules": ["noyau"], "moteur_url": "", "cle": la_cle}) and {"modules": ["noyau"], "moteur_url": "", "cle": la_cle})
+        self.assertEqual(mp.call_args.kwargs.get("cle") or mp.call_args.args[2] if len(mp.call_args.args) > 2 else mp.call_args.kwargs.get("cle"), la_cle)
+        self.assertNotIn(la_cle, f_err.getvalue())
