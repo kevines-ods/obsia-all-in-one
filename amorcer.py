@@ -153,14 +153,20 @@ MSG = {
                       "Installation failed (exit {}): {}"),
     "install_ok": ("Modules installés dans le coffre.",
                    "Modules installed into the vault."),
-    "lancer_ui": ("Pour lancer OBSIA-UI : python3 {} (Windows : py -3 lancer.py)",
-                  "To start OBSIA-UI: python3 {} (Windows: py -3 lancer.py)"),
-    "ui_demarre": ("OBSIA-UI démarre — Ctrl-C pour l'arrêter ; relancer plus tard : python3 {}",
-                   "OBSIA-UI starting — Ctrl-C to stop it; relaunch later: python3 {}"),
+    "lancer_ui": ("Pour lancer OBSIA-UI : python3 {} --appairer (Windows : py -3 lancer.py --appairer)",
+                  "To start OBSIA-UI: python3 {} --appairer (Windows: py -3 lancer.py --appairer)"),
+    "ui_demarre": ("OBSIA-UI démarre et va afficher l'adresse d'accès à ouvrir dans votre navigateur "
+                   "(elle contient une clé personnelle, ne la partagez pas) — Ctrl-C pour l'arrêter ; "
+                   "relancer plus tard : python3 {} --appairer",
+                   "OBSIA-UI is starting and will print the access URL to open in your browser "
+                   "(it contains a personal key, do not share it) — Ctrl-C to stop it; "
+                   "relaunch later: python3 {} --appairer"),
     "lanceur_absent": ("Lanceur OBSIA-UI introuvable : {} — installation terminée, lancez-le à la main.",
                        "OBSIA-UI launcher not found: {} — installation complete, start it manually."),
-    "ui_demarre_note": ("OBSIA-UI va démarrer dans ce terminal — Ctrl-C pour l'arrêter.",
-                        "OBSIA-UI will start in this terminal — Ctrl-C to stop it."),
+    "ui_demarre_note": ("OBSIA-UI va démarrer dans ce terminal et afficher l'adresse d'accès "
+                        "(clé personnelle, ne la partagez pas).",
+                        "OBSIA-UI will start in this terminal and print the access URL "
+                        "(personal key, do not share it)."),
     "outils_plateforme": ("Plateforme non supportée pour l'installation des outils : {}",
                           "Platform not supported for tool installation: {}"),
 }
@@ -1153,7 +1159,7 @@ def main(argv: Optional[list] = None) -> int:
         return 11
     print(msg("ui_demarre", lancer_py), file=sys.stderr)
     try:
-        result = subprocess.run([sys.executable, str(lancer_py)],
+        result = subprocess.run([sys.executable, str(lancer_py), "--appairer"],
                                 cwd=str(lancer_py.parent), stdout=sys.stderr)
     except KeyboardInterrupt:
         print(msg("user_cancelled"), file=sys.stderr)

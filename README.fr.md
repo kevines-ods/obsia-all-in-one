@@ -47,9 +47,13 @@ essentiels). Codes de sortie : 9 = délai du formulaire dépassé (30 min),
 10 = échec de l'installation des modules, 11 = lanceur OBSIA-UI introuvable
 (l'installation elle-même est terminée).
 
-À la fin d'une installation réussie, OBSIA-UI démarre au premier plan (sa
-sortie va sur stderr ; le code de sortie de l'amorceur devient celui du
-lanceur). `--sans-lancement` saute ce lancement et n'affiche que la commande.
+À la fin d'une installation réussie, OBSIA-UI démarre au premier plan avec
+`--appairer` : le lanceur affiche l'adresse d'accès à ouvrir dans votre
+navigateur (elle contient une clé personnelle — ne la partagez pas).
+L'amorceur ne lit, ne recopie, ne journalise jamais cette adresse. Sa sortie
+va sur stderr ; le code de sortie de l'amorceur devient celui du lanceur.
+`--sans-lancement` saute ce lancement et n'affiche que la commande
+(`lancer.py --appairer`).
 
 Sous Windows, les sous-agents sont refusés : l'installation se complète sans
 eux.

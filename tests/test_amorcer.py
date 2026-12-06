@@ -928,3 +928,62 @@ class TestLancementAutoT25(unittest.TestCase):
         self.assertEqual(code, 10)
         mock_run.assert_not_called()
         self.assertFalse(marqueur.exists())
+
+
+class TestAppairerT25(unittest.TestCase):
+    """T2.5 — le lancement automatique passe --appairer ; jamais de token=. """
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="test_app_")
+        self.dest = Path(self.temp_dir) / "coffre"
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _clone(self, url, destination, nom, dest_parent=None):
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / ".git").mkdir(exist_ok=True)
+        if nom == "OBSIA-UI":
+            (destination / "lancer.py").write_text("import sys\nsys.exit(0)\n",
+                                                   encoding="utf-8")
+        return (True, "cloné")
+
+    def _run(self, argv_extra=()):
+        import amorcer
+        from amorcer import main as main_func
+        from io import StringIO
+        import contextlib
+        err_path = Path(self.temp_dir) / "stderr.txt"
+        f_out = StringIO()
+        with mock.patch("builtins.input", return_value=str(self.dest)), \
+             mock.patch("amorcer.verifier_prequis", return_value=(True, "")), \
+             mock.patch("amorcer.cloner_depot", side_effect=self._clone), \
+             mock.patch("amorcer.installer_outils", return_value=(True, None)), \
+             mock.patch("amorcer.sonder_machine", return_value=(True, "ok", SONDE_T24)), \
+             mock.patch("amorcer.installer_modules", return_value=(True, "ok")), \
+             mock.patch("amorcer.preparer_secrets", return_value=(True, None)), \
+             mock.patch("amorcer.subprocess.run") as mock_run:
+            mock_run.return_value = mock.Mock(returncode=0)
+            with open(err_path, "w", encoding="utf-8") as f_err, \
+                 contextlib.redirect_stdout(f_out), contextlib.redirect_stderr(f_err):
+                code = main_func(['amorcer.py', str(self.dest), '--sans-formulaire'] + list(argv_extra))
+        return code, f_out.getvalue(), err_path.read_text(encoding="utf-8"), mock_run
+
+    def test_argv_du_lanceur_contient_appairer(self):
+        code, out, err, mock_run = self._run()
+        self.assertEqual(code, 0)
+        args, kwargs = mock_run.call_args
+        self.assertIn("--appairer", args[0])
+        self.assertIn("lancer.py", args[0][1])
+
+    def test_commande_affichee_avec_appairer_et_pas_de_token(self):
+        code, out, err, _ = self._run(argv_extra=('--sans-lancement',))
+        self.assertEqual(code, 0)
+        self.assertIn("lancer.py --appairer", err)
+        self.assertNotIn("token=", err)
+        self.assertNotIn("token=", out)
+
+    def test_message_avant_lancement_appairer(self):
+        code, out, err, _ = self._run()
+        self.assertIn("--appairer", err)
+        self.assertNotIn("token=", err)

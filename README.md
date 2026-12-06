@@ -45,9 +45,12 @@ and installs the probe's default modules (detected ones plus the essential
 ones). Exit codes: 9 = form timeout (30 min), 10 = module install failed,
 11 = OBSIA-UI launcher not found (the install itself is complete).
 
-At the end of a successful install, OBSIA-UI starts in the foreground (its
-output goes to stderr; the amorçeur's exit code becomes the launcher's).
-`--sans-lancement` skips that and only prints the command.
+At the end of a successful install, OBSIA-UI starts in the foreground with
+`--appairer`: the launcher prints the access URL (it carries a personal key —
+never share it) to open in your browser. The amorçeur never reads, copies or
+logs that URL. Its output goes to stderr; the amorçeur's exit code becomes the
+launcher's. `--sans-lancement` skips that and only prints the command
+(`lancer.py --appairer`).
 
 On Windows, the subagents are refused: the installation completes without
 them.
