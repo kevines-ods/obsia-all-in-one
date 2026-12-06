@@ -55,9 +55,11 @@ class _BaseFormulaire(unittest.TestCase):
             appliquer = lambda modules: (True, "OK")
         return formulaire.demarrer(sonde, appliquer)
 
-    def _requete(self, url, method="GET", corps=None):
+    def _requete(self, url, method="GET", corps=None, langue=None):
         """Une requête vers le serveur ; renvoie ``(code, corps_en_utf8)``."""
         req = urllib.request.Request(url, method=method)
+        if langue is not None:
+            req.add_header("Accept-Language", langue)
         if corps is not None:
             req.data = corps
         try:
@@ -436,7 +438,7 @@ class FormulaireHtmlTests(_BaseFormulaire):
     def test_form_post_action_jeton(self):
         url, serveur = self._demarrer()
         try:
-            _, corps = self._requete(url)
+            _, corps = self._requete(url, langue="fr")
             jeton = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["t"][0]
             action = "/?t=%s" % jeton
             self.assertIn('<form method="post" action="%s">' % html.escape(action, quote=True),
@@ -449,7 +451,7 @@ class FormulaireHtmlTests(_BaseFormulaire):
     def test_cases_nommees_module(self):
         url, serveur = self._demarrer()
         try:
-            _, corps = self._requete(url)
+            _, corps = self._requete(url, langue="fr")
             for nom in ("obsia", "obsia-ui", "moteur-local"):
                 bloc = self._bloc_module(corps, nom)
                 entree = self._input_dans(bloc)
@@ -461,7 +463,7 @@ class FormulaireHtmlTests(_BaseFormulaire):
     def test_pas_de_javascript(self):
         url, serveur = self._demarrer()
         try:
-            _, corps = self._requete(url)
+            _, corps = self._requete(url, langue="fr")
             self.assertNotIn("<script", corps)
         finally:
             formulaire.arreter(serveur)
@@ -607,7 +609,7 @@ class ChampsMoteurEtCleTests(_BaseFormulaire):
     def test_champs_presents(self):
         url, serveur = self._demarrer()
         try:
-            _, corps = self._requete(url)
+            _, corps = self._requete(url, langue="fr")
             self.assertIn('type="url"', corps)
             self.assertIn('name="moteur_url"', corps)
             self.assertIn('placeholder="http://127.0.0.1:8090/v1"', corps)
@@ -722,5 +724,101 @@ class NoteLancementTests(_BaseFormulaire):
             code, corps = self._post(url, "module=obsia-ui")
             self.assertEqual(code, 200)
             self.assertNotIn("terminal", corps)
+        finally:
+            formulaire.arreter(serveur)
+
+
+SONE_BILINGUE = json.dumps({
+    "schema_version": 1,
+    "systeme": {"nom_distribution": "Debian 12"},
+    "modules": [
+        {"name": "obsia", "essentiel": True, "requiert": [], "verdict": True,
+         "textes": {"fr": {"description": "Le socle.", "question": "Socle ?"},
+                    "en": {"description": "The core.", "question": "Core?"}}},
+        {"name": "only-fr", "essentiel": False, "requiert": [], "verdict": None,
+         "textes": {"fr": {"description": "Seulement FR <b>", "question": ""}}},
+    ],
+})
+
+
+class BilingueTests(_BaseFormulaire):
+    """T2.7 — langue lue dans Accept-Language à chaque requête, aucun état."""
+
+    def _requete_langue(self, url, langue=None, method="GET", corps=None):
+        u = urllib.parse.urlparse(url)
+        cible = (u.path if u.path else "/") + (("?" + u.query) if u.query else "")
+        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=5)
+        try:
+            conn.putrequest(method, cible, skip_host=True)
+            conn.putheader("Host", "127.0.0.1:%d" % u.port)
+            if langue is not None:
+                conn.putheader("Accept-Language", langue)
+            if corps is not None:
+                conn.putheader("Content-Length", str(len(corps)))
+                conn.putheader("Content-Type", "application/x-www-form-urlencoded")
+            conn.endheaders()
+            if corps is not None:
+                conn.send(corps)
+            r = conn.getresponse()
+            return r.status, r.read().decode("utf-8")
+        finally:
+            conn.close()
+
+    def test_fr_si_preferee(self):
+        url, serveur = self._demarrer(SONE_BILINGUE)
+        try:
+            code, corps = self._requete_langue(url, "fr-FR,fr;q=0.9")
+            self.assertEqual(code, 200)
+            self.assertIn('<html lang="fr">', corps)
+            self.assertIn("Socle ?", corps)
+            self.assertIn("Le socle.", corps)
+            self.assertIn("Installer", corps)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_en_si_preferee_ou_absent(self):
+        url, serveur = self._demarrer(SONE_BILINGUE)
+        try:
+            for langue in ("en-US,en;q=0.8", None, "malformé ;;"):
+                code, corps = self._requete_langue(url, langue)
+                self.assertEqual(code, 200)
+                self.assertIn('<html lang="en">', corps)
+                self.assertIn("Core?", corps)
+                self.assertIn("Install", corps)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_de_prefere_fr_en_second_choisit_en(self):
+        url, serveur = self._demarrer(SONE_BILINGUE)
+        try:
+            code, corps = self._requete_langue(url, "de, fr;q=0.5")
+            self.assertIn('<html lang="en">', corps)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_repli_en_puis_fr_puis_name(self):
+        url, serveur = self._demarrer(SONE_BILINGUE)
+        try:
+            _, corps_en = self._requete_langue(url, "en")
+            # only-fr n'a pas de textes.en : repli sur le FR en page EN.
+            self.assertIn("Seulement FR &lt;b&gt;", corps_en)
+            _, corps_fr = self._requete_langue(url, "fr")
+            self.assertIn("Seulement FR &lt;b&gt;", corps_fr)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_page_resultat_et_400_dans_la_langue_choisie(self):
+        appli = _Enregistreur()
+        url, serveur = self._demarrer(SONE_BILINGUE, appli)
+        try:
+            code, corps = self._requete_langue(url, "en", method="POST",
+                                               corps=b"module=inconnu")
+            self.assertEqual(code, 400)
+            self.assertIn("Invalid", corps)
+            code, corps = self._requete_langue(url, "fr", method="POST",
+                                               corps=b"module=obsia")
+            self.assertEqual(code, 200)
+            self.assertIn('<html lang="fr">', corps)
+            self.assertIn("Installation terminée.", corps)
         finally:
             formulaire.arreter(serveur)
