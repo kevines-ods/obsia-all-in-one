@@ -525,17 +525,55 @@ class EnvoiPostTests(_BaseFormulaire):
             formulaire.arreter(serveur)
 
     def test_deuxieme_post_409(self):
-        # Drapeau « installation déjà demandée » posé (le serveur tourne
-        # encore) : tout POST valide reçoit 409, appliquer n'est pas rappelé.
+        # Deux POST valides concurrents, appliquer lent (tenu par un Event) :
+        # exactement un 200 et un 409, appliquer appelé une seule fois.
+        import threading
         appli = _Enregistreur()
-        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        portier = threading.Event()
+
+        def appliquer_lent(modules):
+            portier.wait(5)
+            return appli(modules)
+
+        url, serveur = self._demarrer(SONE_TEXTES, appliquer_lent)
+        resultats = []
         try:
-            serveur._etat.termine = True
-            code, _ = self._post(url, "module=obsia-ui")
-            self.assertEqual(code, 409)
-            self.assertEqual(appli.appels, [])
+            def poster():
+                resultats.append(self._post(url, "module=obsia-ui"))
+
+            t1 = threading.Thread(target=poster)
+            t2 = threading.Thread(target=poster)
+            t1.start()
+            t2.start()
+            import time
+            time.sleep(0.3)  # les deux requêtes sont arrivées, appliquer bloque
+            portier.set()
+            t1.join(5)
+            t2.join(5)
+            codes = sorted(code for code, _ in resultats)
+            self.assertEqual(codes, [200, 409])
+            self.assertEqual(len(appli.appels), 1)
         finally:
+            portier.set()
             formulaire.arreter(serveur)
+
+    def test_appliquer_qui_leve(self):
+        # Une exception d'applier ne fuite ni message brut ni trace : la page
+        # de résultat porte le nom de l'exception, attendre() aussi, et le
+        # serveur s'arrête quand même.
+        def applique_qui_leve(modules):
+            raise RuntimeError("détail interne /chemin/secret")
+
+        url, serveur = self._demarrer(SONE_TEXTES, applique_qui_leve)
+        code, corps = self._post(url, "module=obsia-ui")
+        self.assertEqual(code, 200)
+        self.assertIn("L'installation a échoué : RuntimeError", corps)
+        self.assertNotIn("/chemin/secret", corps)
+        self.assertNotIn("Traceback", corps)
+        self.assertEqual(formulaire.attendre(serveur, 5),
+                         (False, "L'installation a échoué : RuntimeError"))
+        with self.assertRaises((urllib.error.URLError, OSError, http.client.HTTPException)):
+            urllib.request.urlopen(url, timeout=3)
 
     def test_serveur_s_arrete_apres_post_et_attendre(self):
         appli = _Enregistreur((True, "Terminé."))

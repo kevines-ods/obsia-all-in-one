@@ -345,7 +345,12 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form):
                                   "Installation déjà demandée.")
                     return
                 self._etat.termine = True
-            ok, message = self._appliquer(liste)
+            try:
+                ok, message = self._appliquer(liste)
+            except Exception as e:
+                # Ni le message brut ni la trace ne sortent : ils peuvent
+                # porter des chemins. Le nom de l'exception suffit.
+                ok, message = False, "L'installation a échoué : %s" % type(e).__name__
             with self._etat.verrou:
                 self._etat.resultat = (ok, message)
                 self._etat.evenement.set()
@@ -387,7 +392,8 @@ def demarrer(sonde_json, appliquer):
     sous-processus et ne connaît aucun chemin. Le serveur est lié à 127.0.0.1
     sur un port aléatoire (port 0) et tourne en arrière-plan ; ``url`` porte le
     jeton d'accès, valable pour toute la vie du serveur (rechargement de page
-    inclus). Après un POST valide, le serveur s'arrête de lui-même. Arrêter
+    inclus). Après un POST valide, le serveur s'arrête de lui-même — la réponse
+    au POST arrive à la fin d'``appliquer`` (elle est synchrone). Arrêter
     sinon : ``arreter(serveur)`` ; attendre la fin : ``attendre(serveur, delai)``.
     """
     sonde = json.loads(sonde_json)
