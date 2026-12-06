@@ -293,7 +293,9 @@ jobs:
         env:
           PYTHONUTF8: "1"
         run: |
-          $ErrorActionPreference = 'Continue'
+          # Toute exception ou erreur non gérée fait échouer l'étape : pas de faux vert.
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version Latest
           $out = $env:RUNNER_TEMP
           $dest3 = Join-Path $out 'coffre formulaire é'
           $cfg3 = Join-Path $out 'cfg-formulaire'
@@ -313,14 +315,22 @@ jobs:
             # Attendre l'URL du formulaire sur stderr (120 s max) ; regex insensible à l'encodage console.
             $url = $null
             for ($i = 0; $i -lt 120; $i++) {
+              $contenu = ''
               if (Test-Path $errFile) {
-                $contenu = Get-Content -Raw $errFile
-                $m = [regex]::Match($contenu, 'http://127\.0\.0\.1:\d+/\?t=[A-Za-z0-9_-]+')
-                if ($m.Success) { $url = $m.Value; break }
+                # Le fichier peut exister et être vide : Get-Content -Raw renvoie alors $null.
+                $contenu = Get-Content -Raw $errFile -ErrorAction SilentlyContinue
+                if ($null -eq $contenu) { $contenu = '' }
+              }
+              $m = [regex]::Match($contenu, 'http://127\.0\.0\.1:\d+/\?t=[A-Za-z0-9_-]+')
+              if ($m.Success) { $url = $m.Value; break }
+              if ($amo.HasExited) {
+                Write-Error "amorçage terminé (exit=$($amo.ExitCode)) sans URL de formulaire"
+                Get-Content -Raw $errFile
+                exit 1
               }
               Start-Sleep -Seconds 1
             }
-            if (-not $url) { Write-Error "URL du formulaire introuvable"; Get-Content -Raw $errFile; exit 1 }
+            if (-not $url) { Write-Error 'URL du formulaire introuvable après 120 s'; Get-Content -Raw $errFile; exit 1 }
             Write-Host "URL du formulaire : $url"
             # POST urlencoded : un essentiel (noyau) + un facultatif, moteur sans clé.
             $code = & curl.exe -s -o $postFile -w '%{http_code}' -X POST $url `
@@ -343,11 +353,12 @@ jobs:
             foreach ($f in @($errFile, $jsonFile, $postFile)) {
               if (Select-String -Path $f -Pattern 'token=' -Quiet) { Write-Error "token= présent dans $f"; exit 1 }
             }
+            # Atteint UNIQUEMENT après toutes les vérifications : c'est le marqueur du vrai vert.
             Write-Host 'OK — formulaire réel (Windows) validé (POST 200, exit 0, obsia.local.yml, BASE_URL écrite)'
           } finally {
-            if ($amo -and -not $amo.HasExited) { Stop-Process -Id $amo.Id -Force -ErrorAction SilentlyContinue }
+            if ($null -ne $amo -and -not $amo.HasExited) { Stop-Process -Id $amo.Id -Force -ErrorAction SilentlyContinue }
           }
-          exit 0
+          # Pas de exit 0 final : en cas d'erreur, $ErrorActionPreference='Stop' a déjà fait échouer l'étape.
 
       - name: Le lanceur livré passe ses épreuves (coffre amorcé)
         # Étape B du fil Windows : ce que l'amorceur LIVRE se prouve — le code
