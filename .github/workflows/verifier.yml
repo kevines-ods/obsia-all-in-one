@@ -310,7 +310,9 @@ jobs:
           $env:APPDATA = $cfg3
           $amo = $null
           try {
-            $amo = Start-Process -FilePath 'py' -ArgumentList @('-3', 'amorcer.py', $dest3, '--sans-lancement') `
+            # Une seule chaîne d'arguments : Start-Process concatène une liste SANS
+            # guillemets, et $dest3 contient des espaces -> argparse sortirait 2.
+            $amo = Start-Process -FilePath 'py' -ArgumentList "-3 amorcer.py `"$dest3`" --sans-lancement" `
                  -WorkingDirectory $pwd -RedirectStandardOutput $jsonFile -RedirectStandardError $errFile -PassThru
             # Attendre l'URL du formulaire sur stderr (120 s max) ; regex insensible à l'encodage console.
             $url = $null
@@ -324,31 +326,40 @@ jobs:
               $m = [regex]::Match($contenu, 'http://127\.0\.0\.1:\d+/\?t=[A-Za-z0-9_-]+')
               if ($m.Success) { $url = $m.Value; break }
               if ($amo.HasExited) {
+                # stderr AVANT le Write-Error : avec ErrorActionPreference=Stop, il interrompt.
+                Write-Host '--- stderr de l amorceur ---'
+                if (Test-Path $errFile) { Write-Host (Get-Content -Raw $errFile -ErrorAction SilentlyContinue) }
+                Write-Host '--- fin stderr ---'
                 Write-Error "amorçage terminé (exit=$($amo.ExitCode)) sans URL de formulaire"
-                Get-Content -Raw $errFile
                 exit 1
               }
               Start-Sleep -Seconds 1
             }
-            if (-not $url) { Write-Error 'URL du formulaire introuvable après 120 s'; Get-Content -Raw $errFile; exit 1 }
+            if (-not $url) {
+              Write-Host '--- stderr de l amorceur ---'
+              if (Test-Path $errFile) { Write-Host (Get-Content -Raw $errFile -ErrorAction SilentlyContinue) }
+              Write-Host '--- fin stderr ---'
+              Write-Error 'URL du formulaire introuvable après 120 s'
+              exit 1
+            }
             Write-Host "URL du formulaire : $url"
             # POST urlencoded : un essentiel (noyau) + un facultatif, moteur sans clé.
             $code = & curl.exe -s -o $postFile -w '%{http_code}' -X POST $url `
                      --data-urlencode 'module=noyau' `
                      --data-urlencode 'module=construction' `
                      --data-urlencode 'moteur_url=http://127.0.0.1:8090/v1'
-            if ($code -ne '200') { Write-Error "POST attendu 200, obtenu $code"; Get-Content -Raw $postFile; Get-Content -Raw $errFile; exit 1 }
+            if ($code -ne '200') { Write-Host (Get-Content -Raw $postFile -ErrorAction SilentlyContinue); Write-Host (Get-Content -Raw $errFile -ErrorAction SilentlyContinue); Write-Error "POST attendu 200, obtenu $code"; exit 1 }
             # Attendre la fin de l'amorçage (borné à 10 min).
             $ok = $amo.WaitForExit(600000)
-            if (-not $ok) { Write-Error "amorçage encore en cours après 10 min"; Get-Content -Raw $errFile; exit 1 }
-            if ($amo.ExitCode -ne 0) { Write-Error "amorçage formulaire : exit=$($amo.ExitCode)"; Get-Content -Raw $errFile; exit 1 }
+            if (-not $ok) { Write-Host (Get-Content -Raw $errFile -ErrorAction SilentlyContinue); Write-Error 'amorçage encore en cours après 10 min'; exit 1 }
+            if ($amo.ExitCode -ne 0) { Write-Host (Get-Content -Raw $errFile -ErrorAction SilentlyContinue); Write-Error "amorçage formulaire : exit=$($amo.ExitCode)"; exit 1 }
             # Le module choisi est consigné ; l'adresse du moteur a été écrite (APPDATA neuf).
             $local = Join-Path $dest3 'OBSIA\obsia.local.yml'
             if (-not (Test-Path $local)) { Write-Error 'OBSIA\obsia.local.yml manquant'; exit 1 }
-            if (-not (Select-String -Path $local -Pattern 'construction' -Quiet)) { Write-Error 'construction absent de obsia.local.yml'; Get-Content -Raw $local; exit 1 }
+            if (-not (Select-String -Path $local -Pattern 'construction' -Quiet)) { Write-Host (Get-Content -Raw $local); Write-Error 'construction absent de obsia.local.yml'; exit 1 }
             $envFile = Join-Path $cfg3 'obsia\obsia-ui.env'
             if (-not (Test-Path $envFile)) { Write-Error 'obsia-ui.env manquant dans le nouvel APPDATA'; exit 1 }
-            if (-not (Select-String -Path $envFile -Pattern '^OBSIA_UI_OPENAI_BASE_URL=' -Quiet)) { Write-Error 'BASE_URL absent de obsia-ui.env (config neuve)'; Get-Content -Raw $envFile; exit 1 }
+            if (-not (Select-String -Path $envFile -Pattern '^OBSIA_UI_OPENAI_BASE_URL=' -Quiet)) { Write-Host (Get-Content -Raw $envFile); Write-Error 'BASE_URL absent de obsia-ui.env (config neuve)'; exit 1 }
             # Aucune adresse à jeton ne fuite dans les sorties.
             foreach ($f in @($errFile, $jsonFile, $postFile)) {
               if (Select-String -Path $f -Pattern 'token=' -Quiet) { Write-Error "token= présent dans $f"; exit 1 }
