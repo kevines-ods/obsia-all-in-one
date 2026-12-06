@@ -55,9 +55,12 @@ _EN_TETES_SECURITE = (
     ("X-Content-Type-Options", "nosniff"),
 )
 
-#: L'état d'une sonde, mêmes libellés FR que l'installeur (``etat_sonde``).
-#: Les clés ``True``/``False``/``None`` correspondent aux verdicts du JSON.
-_ETATS = {True: "détecté", False: "absent", None: "indécidable"}
+#: L'état d'une sonde, libellés FR et EN (mêmes libellés que l'installeur côté
+#: FR, ``etat_sonde``). Les clés ``True``/``False``/``None`` correspondent aux
+#: verdicts du JSON.
+_ETATS = {True: {"fr": "détecté", "en": "detected"},
+          False: {"fr": "absent", "en": "not found"},
+          None: {"fr": "indécidable", "en": "undetermined"}}
 
 #: Les libellés de la machine, dans l'ordre de l'installeur, FR et EN ; mêmes
 #: clés que le dictionnaire ``systeme`` du JSON de sonde.
@@ -185,7 +188,7 @@ def _ligne_module(index, m, langue, lib):
         sous_texte = ' <span class="description">%s</span>' % html.escape(description, quote=False)
 
     cochee = essentiel or (verdict is not False)
-    etat = _ETATS.get(verdict, "indécidable")
+    etat = _ETATS.get(verdict, _ETATS[None])[langue]
 
     attributes = 'type="checkbox" name="module" value="%s" id="mod-%d"' % (nom_e, index)
     if cochee:

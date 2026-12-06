@@ -128,6 +128,27 @@ class _BaseFormulaire(unittest.TestCase):
             conn.close()
 
 
+    def _requete_langue(self, url, langue=None, method="GET", corps=None):
+        u = urllib.parse.urlparse(url)
+        cible = (u.path if u.path else "/") + (("?" + u.query) if u.query else "")
+        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=5)
+        try:
+            conn.putrequest(method, cible, skip_host=True)
+            conn.putheader("Host", "127.0.0.1:%d" % u.port)
+            if langue is not None:
+                conn.putheader("Accept-Language", langue)
+            if corps is not None:
+                conn.putheader("Content-Length", str(len(corps)))
+                conn.putheader("Content-Type", "application/x-www-form-urlencoded")
+            conn.endheaders()
+            if corps is not None:
+                conn.send(corps)
+            r = conn.getresponse()
+            return r.status, r.read().decode("utf-8")
+        finally:
+            conn.close()
+
+
 class AccesReseauTests(_BaseFormulaire):
     def test_403_sans_jeton(self):
         url, serveur = self._demarrer()
@@ -744,26 +765,6 @@ SONE_BILINGUE = json.dumps({
 class BilingueTests(_BaseFormulaire):
     """T2.7 — langue lue dans Accept-Language à chaque requête, aucun état."""
 
-    def _requete_langue(self, url, langue=None, method="GET", corps=None):
-        u = urllib.parse.urlparse(url)
-        cible = (u.path if u.path else "/") + (("?" + u.query) if u.query else "")
-        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=5)
-        try:
-            conn.putrequest(method, cible, skip_host=True)
-            conn.putheader("Host", "127.0.0.1:%d" % u.port)
-            if langue is not None:
-                conn.putheader("Accept-Language", langue)
-            if corps is not None:
-                conn.putheader("Content-Length", str(len(corps)))
-                conn.putheader("Content-Type", "application/x-www-form-urlencoded")
-            conn.endheaders()
-            if corps is not None:
-                conn.send(corps)
-            r = conn.getresponse()
-            return r.status, r.read().decode("utf-8")
-        finally:
-            conn.close()
-
     def test_fr_si_preferee(self):
         url, serveur = self._demarrer(SONE_BILINGUE)
         try:
@@ -820,5 +821,21 @@ class BilingueTests(_BaseFormulaire):
             self.assertEqual(code, 200)
             self.assertIn('<html lang="fr">', corps)
             self.assertIn("Installation terminée.", corps)
+        finally:
+            formulaire.arreter(serveur)
+
+
+class EtatsBilinguesTests(_BaseFormulaire):
+    """T2.7 — les états de sonde (_ETATS) suivent la langue de la page."""
+
+    def test_etats_en_et_fr(self):
+        url, serveur = self._demarrer(SONE_BILINGUE)
+        try:
+            _, corps_en = self._requete_langue(url, "en")
+            self.assertIn("detected", corps_en)
+            self.assertNotIn("détecté", corps_en)
+            _, corps_fr = self._requete_langue(url, "fr")
+            self.assertIn("détecté", corps_fr)
+            self.assertNotIn("detected", corps_fr)
         finally:
             formulaire.arreter(serveur)
