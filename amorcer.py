@@ -32,6 +32,7 @@ import tarfile
 import zipfile
 import magasin_secrets
 import outils
+import formulaire
 from pathlib import Path
 from typing import Optional, Tuple, List
 
@@ -142,6 +143,18 @@ MSG = {
                         "Cannot install {} {}: {}"),
     "secrets_echec": ("Préparation des secrets impossible : {}",
                       "Could not prepare secrets: {}"),
+    "choix_url": ("Ouvrez cette URL pour choisir les modules à installer : {}",
+                  "Open this URL to choose the modules to install: {}"),
+    "choix_sans_formulaire": ("Mode --sans-formulaire : modules par défaut de la sonde.",
+                              "Headless mode: default modules from the probe."),
+    "delai_formulaire": ("Délai d'attente du formulaire dépassé : installation annulée.",
+                         "Form timeout elapsed: installation cancelled."),
+    "install_echec": ("L'installation a échoué (exit {}) : {}",
+                      "Installation failed (exit {}): {}"),
+    "install_ok": ("Modules installés dans le coffre.",
+                   "Modules installed into the vault."),
+    "lancer_ui": ("Pour lancer OBSIA-UI : python3 {} (Windows : py -3 lancer.py)",
+                  "To start OBSIA-UI: python3 {} (Windows: py -3 lancer.py)"),
     "outils_plateforme": ("Plateforme non supportée pour l'installation des outils : {}",
                           "Platform not supported for tool installation: {}"),
 }
@@ -151,6 +164,7 @@ MSG = {
 MSG_INFO = {"help", "prequis_ok", "destination_ok", "clone_ok", "clonage",
             "clonage_ok", "sonde_start", "sonde_ok", "temporaire_nettoye",
             "outil_installe", "outil_deja_present",
+            "choix_url", "choix_sans_formulaire", "install_ok", "lancer_ui",
             "aide_git_windows", "aide_git_linux",
             "aide_python_windows", "aide_python_linux"}
 
@@ -805,6 +819,61 @@ def ajouter_versions_epinglees(sonde_json: str, versions_path: Path) -> str:
     return json.dumps(sonde, ensure_ascii=True)
 
 
+def installer_modules(coffre_path: Path, modules: List[str]) -> Tuple[bool, str]:
+    """FR/EN: installe les modules choisis via l'installateur cloné.
+
+    ``installer.py --modules a,b --appliquer``, cwd = le coffre (comme
+    ``sonder_machine``). En échec, le message ne rapporte que la dernière
+    ligne non vide de stderr.
+    """
+    installer_path = coffre_path / "OBSIA" / "scripts" / "installer.py"
+    if not installer_path.exists():
+        return False, msg("installer_not_found", installer_path)
+    try:
+        result = subprocess.run(
+            [sys.executable, str(installer_path), "--modules", ",".join(modules),
+             "--appliquer"],
+            capture_output=True,
+            text=True,
+            timeout=600,
+            cwd=str(coffre_path),
+        )
+        if result.returncode != 0:
+            return False, msg("install_echec", result.returncode,
+                              _derniere_ligne_non_vide(result.stderr))
+        return True, msg("install_ok")
+    except subprocess.TimeoutExpired:
+        return False, msg("sonde_timeout")
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, msg("sonde_error", str(e))
+
+
+def choix_par_defaut(sonde_json: str) -> dict:
+    """FR/EN: le choix de ``--sans-formulaire`` : les défauts de la sonde
+    (verdict != false, essentiels inclus), sans moteur ni clé."""
+    sonde = json.loads(sonde_json)
+    modules = [m.get("name") for m in sonde.get("modules", [])
+               if isinstance(m, dict)
+               and (m.get("essentiel") or m.get("verdict") is not False)]
+    return {"modules": [m for m in modules if m], "moteur_url": "", "cle": ""}
+
+
+def appliquer_installation(destination: Path, choix: dict) -> Tuple[bool, str, int]:
+    """FR/EN: install les modules choisis puis prépare les secrets.
+
+    Renvoie (ok, message, code_sortie) : 10 si l'installer échoue, 8 si les
+    secrets échouent. Aucun message ne contient de valeur secrète.
+    """
+    ok, m = installer_modules(destination, choix.get("modules", []))
+    if not ok:
+        return False, m, 10
+    ok, m = preparer_secrets(destination, choix.get("moteur_url", ""),
+                             choix.get("cle", ""))
+    if not ok:
+        return False, m, 8
+    return True, msg("install_ok"), 0
+
+
 def preparer_secrets(coffre: Path, moteur_url: str = "", cle: str = "") -> Tuple[bool, Optional[str]]:
     """FR/EN: clé age, règles sops, secrets chiffrés et réglages, HORS du coffre.
 
@@ -841,6 +910,8 @@ def main(argv: Optional[list] = None) -> int:
         exit 6: échec sondage
         exit 7: échec installation des outils (sops/age) — réseau ou empreinte
         exit 8: échec de préparation des secrets (clé age, sops)
+        exit 9: délai d'attente du formulaire dépassé (30 min)
+        exit 10: échec de l'installation des modules choisis
         exit 130: interruption utilisateur (Ctrl-C)
     """
     if argv is None:
@@ -856,6 +927,13 @@ def main(argv: Optional[list] = None) -> int:
         nargs="?",
         default=None,
         help="FR: Chemin du coffre (optionnel, demandé sinon). EN: Vault path (optional, prompted otherwise).",
+    )
+    parser.add_argument(
+        "--sans-formulaire",
+        action="store_true",
+        help="FR: Sans formulaire web — installe les modules par défaut de la sonde "
+             "(CI, scripts). EN: No web form — install the probe's default modules "
+             "(CI, scripts).",
     )
     
     try:
@@ -974,20 +1052,7 @@ def main(argv: Optional[list] = None) -> int:
         print(msg("user_cancelled"), file=sys.stderr)
         return 130
 
-    # T1.4 — Clé age, règles sops, secrets chiffrés et réglages, HORS du coffre.
-    # Toujours rejoué : rien d'existant n'est écrasé. Échec → exit 8, témoin conservé.
-    try:
-        ok_secrets, err_secrets = preparer_secrets(destination)
-        if not ok_secrets:
-            print(err_secrets, file=sys.stderr)
-            return 8
-        if "secrets" not in etapes_faites:
-            _ajouter_etape_temoin(destination, "secrets")
-    except KeyboardInterrupt:
-        print(msg("user_cancelled"), file=sys.stderr)
-        return 130
-
-    # Sonder la machine
+    # T2.4 — Sonder la machine AVANT les secrets (la sonde alimente le formulaire).
     try:
         sonde_ok, sonde_msg, sonde_json = sonder_machine(destination)
         if not sonde_ok:
@@ -996,7 +1061,7 @@ def main(argv: Optional[list] = None) -> int:
     except KeyboardInterrupt:
         print(msg("user_cancelled"), file=sys.stderr)
         return 130
-    
+
     # Imprimer le message de succès sur stderr
     print(sonde_msg, file=sys.stderr)
 
@@ -1004,12 +1069,64 @@ def main(argv: Optional[list] = None) -> int:
     versions_path = Path(__file__).resolve().parent / "versions.json"
     sonde_json = ajouter_versions_epinglees(sonde_json, versions_path)
 
+    # T2.4 — CHOIX des modules : formulaire web par défaut, défauts sinon.
+    # L'installation (installer.py --appliquer) puis les secrets passent APRÈS
+    # le choix : la clé du moteur ne s'écrit qu'à la création du fichier.
+    try:
+        if args.sans_formulaire:
+            print(msg("choix_sans_formulaire"), file=sys.stderr)
+            ok, message, code = appliquer_installation(destination,
+                                                       choix_par_defaut(sonde_json))
+            if not ok:
+                print(message, file=sys.stderr)
+                return code
+        else:
+            url = None
+            serveur = None
+            code_choix = {"code": 10}
+
+            def appliquer(choix):
+                ok, message, code = appliquer_installation(destination, choix)
+                code_choix["code"] = code
+                return ok, message
+
+            try:
+                url, serveur = formulaire.demarrer(sonde_json, appliquer)
+                print(msg("choix_url", url), file=sys.stderr)
+                import contextlib
+                import webbrowser
+                # Pas de navigateur : l'URL est déjà sur stderr, l'échec est ignoré.
+                with contextlib.suppress(Exception):
+                    webbrowser.open(url)
+                resultat = formulaire.attendre(serveur, 30 * 60)
+            finally:
+                # Ctrl-C pendant demarrer/attendre : le serveur ne reste pas.
+                if serveur is not None:
+                    formulaire.arreter(serveur)
+            if resultat is None:
+                print(msg("delai_formulaire"), file=sys.stderr)
+                return 9
+            ok, message = resultat
+            if not ok:
+                print(message, file=sys.stderr)
+                return code_choix["code"]
+    except KeyboardInterrupt:
+        print(msg("user_cancelled"), file=sys.stderr)
+        return 130
+
+    if "secrets" not in etapes_faites:
+        _ajouter_etape_temoin(destination, "secrets")
+
     # m1: stdout ne porte QUE la ligne JSON
     print(sonde_json)
-    
-    # Supprimer le témoin à la fin d'un succès complet (sonde OK)
+
+    # Supprimer le témoin à la fin d'un succès complet
     _supprimer_temoin(destination)
-    
+
+    # Comment lancer OBSIA-UI (dépôt cloné : lancer.py à la racine du code).
+    print(msg("lancer_ui", destination / "PROJETS" / "OBSIA-UI" / "code" / "lancer.py"),
+          file=sys.stderr)
+
     return 0
 
 

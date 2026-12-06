@@ -155,14 +155,14 @@ jobs:
           DEST="$OUT/coffre d'essai é"
           rm -rf "$DEST"
           # bash de GitHub tourne avec -e -o pipefail : capter le code sans déclencher -e
-          code1=0; python3 amorcer.py "$DEST" >"$OUT/sortie.json" 2>"$OUT/sortie.err" || code1=$?
+          code1=0; python3 amorcer.py "$DEST" --sans-formulaire >"$OUT/sortie.json" 2>"$OUT/sortie.err" || code1=$?
           echo "premier amorçage : exit=$code1"
           if [ "$code1" -ne 0 ]; then echo 'ATTENDU exit 0 :'; cat "$OUT/sortie.json"; cat "$OUT/sortie.err"; exit 1; fi
           python3 -c 'import json,sys; d=open(sys.argv[1], encoding="utf-8").read(); assert d.count(chr(10)) <= 1, "stdout porte plusieurs lignes"; json.loads(d); print("stdout = 1 ligne JSON valide")' "$OUT/sortie.json" || { echo 'stdout n''est pas une ligne JSON valide :'; cat "$OUT/sortie.json"; exit 1; }
           test -f "$DEST/OBSIA/scripts/installer.py" || { echo 'OBSIA/scripts/installer.py manquant'; exit 1; }
           test -d "$DEST/PROJETS/OBSIA-UI/code/.git" || { echo 'PROJETS/OBSIA-UI/code/.git manquant'; exit 1; }
           test ! -f "$DEST/.amorcage.json" || { echo '.amorcage.json devrait être supprimé après succès'; exit 1; }
-          code2=0; python3 amorcer.py "$DEST" >"$OUT/relance.out" 2>"$OUT/relance.err" || code2=$?
+          code2=0; python3 amorcer.py "$DEST" --sans-formulaire >"$OUT/relance.out" 2>"$OUT/relance.err" || code2=$?
           echo "relance (coffre existant) : exit=$code2"
           if [ "$code2" -ne 2 ]; then echo 'ATTENDU exit 2 (coffre existant) :'; cat "$OUT/relance.err"; exit 1; fi
           BIN="${XDG_DATA_HOME:-$HOME/.local/share}/obsia/bin"
@@ -178,7 +178,7 @@ jobs:
           n=$(SOPS_AGE_KEY_FILE="$CFG/sops/age/keys.txt" "$BIN/sops" decrypt --extract '["OBSIA_UI_TOKEN"]' "$CFG/obsia/secrets.enc.yaml" | tr -d '\n' | wc -c)
           test "$n" -eq 43 || { echo "jeton de longueur $n"; exit 1; }
           avant=$(cd "$CFG" && sha256sum sops/age/keys.txt obsia/*.yaml obsia/.sops.yaml obsia/obsia-ui.env)
-          code3=0; python3 amorcer.py "$OUT/coffre bis" >/dev/null 2>"$OUT/bis.err" || code3=$?
+          code3=0; python3 amorcer.py "$OUT/coffre bis" --sans-formulaire >/dev/null 2>"$OUT/bis.err" || code3=$?
           test "$code3" -eq 0 || { echo "second amorçage : exit=$code3"; cat "$OUT/bis.err"; exit 1; }
           apres=$(cd "$CFG" && sha256sum sops/age/keys.txt obsia/*.yaml obsia/.sops.yaml obsia/obsia-ui.env)
           test "$avant" = "$apres" || { echo 'un second amorçage a modifié la clé ou les secrets'; exit 1; }
@@ -190,6 +190,45 @@ jobs:
           grep -q "^OBSIA_VAULT_PATH=" "$CFG/obsia/obsia-ui.env" || { echo 'OBSIA_VAULT_PATH manquant'; exit 1; }
           echo 'réglages : noms reconnus par OBSIA-UI, chemin du coffre présent'
           echo 'OK — verticale bout en bout (Linux) validée'
+
+      - name: Formulaire réel (Linux) — amorçage en arrière-plan + POST curl
+        run: |
+          set -u
+          OUT="$RUNNER_TEMP"
+          DEST3="$OUT/coffre-formulaire"
+          CFG3="$OUT/cfg-formulaire"
+          rm -rf "$DEST3" "$CFG3"
+          mkdir -p "$CFG3"
+          # XDG_CONFIG_HOME neuf : obsia-ui.env y est créé, l'adresse du moteur doit y figurer.
+          XDG_CONFIG_HOME="$CFG3" python3 amorcer.py "$DEST3" >"$OUT/form.json" 2>"$OUT/form.err" &
+          AMO_PID=$!
+          trap 'kill $AMO_PID 2>/dev/null || true' EXIT
+          # Attendre l'URL du formulaire sur stderr (60 s max).
+          URL=""
+          for i in $(seq 1 60); do
+            URL=$(grep -o 'http://127\.0\.0\.1:[0-9]*/?t=[A-Za-z0-9_-]*' "$OUT/form.err" | head -1)
+            [ -n "$URL" ] && break
+            sleep 1
+          done
+          test -n "$URL" || { echo 'URL du formulaire introuvable'; cat "$OUT/form.err"; kill $AMO_PID; exit 1; }
+          # POST : un essentiel (noyau, ajouté de toute façon) + un facultatif, moteur sans clé.
+          code=0
+          curl -s -o "$OUT/post.html" -w '%{http_code}' -X POST "$URL" \
+            --data-urlencode "module=noyau" \
+            --data-urlencode "module=construction" \
+            --data-urlencode "moteur_url=http://127.0.0.1:8090/v1" > "$OUT/post.code" || code=$?
+          test "$code" -eq 0 || { echo 'curl a échoué'; exit 1; }
+          test "$(cat "$OUT/post.code")" = "200" || { echo "POST attendu 200, obtenu $(cat "$OUT/post.code")"; cat "$OUT/post.html"; kill $AMO_PID; exit 1; }
+          wait $AMO_PID; code_amo=$?
+          test "$code_amo" -eq 0 || { echo "amorçage formulaire : exit=$code_amo"; cat "$OUT/form.err"; exit 1; }
+          # Le module choisi est consigné dans la sélection de l'installation.
+          test -f "$DEST3/OBSIA/obsia.local.yml" || { echo 'OBSIA/obsia.local.yml manquant'; exit 1; }
+          grep -q "construction" "$DEST3/OBSIA/obsia.local.yml" || { echo 'construction absent de obsia.local.yml'; cat "$DEST3/OBSIA/obsia.local.yml"; exit 1; }
+          # XDG neuf : l'adresse du moteur a été écrite à la création de obsia-ui.env.
+          grep -q "^OBSIA_UI_OPENAI_BASE_URL=" "$CFG3/obsia/obsia-ui.env" || { echo 'BASE_URL absent de obsia-ui.env (config neuve)'; cat "$CFG3/obsia/obsia-ui.env"; exit 1; }
+          # Aucune clé d'API ne fuite dans les sorties.
+          ! grep -q "sk-" "$OUT/form.err" "$OUT/form.json" "$OUT/post.html" || { echo 'une clé fuit dans une sortie'; exit 1; }
+          echo 'OK — formulaire réel validé (POST 200, exit 0, obsia.local.yml, BASE_URL écrite)'
 
   windows-bout-en-bout:
     runs-on: windows-latest
@@ -211,7 +250,7 @@ jobs:
           $out = $env:RUNNER_TEMP
           $dest = Join-Path $out 'coffre d''essai é'
           Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
-          py -3 amorcer.py $dest > (Join-Path $out 'sortie.json') 2> (Join-Path $out 'sortie.err')
+          py -3 amorcer.py $dest --sans-formulaire > (Join-Path $out 'sortie.json') 2> (Join-Path $out 'sortie.err')
           $code1 = $LASTEXITCODE
           Write-Host "premier amorçage : exit=$code1"
           if ($code1 -ne 0) { Write-Error 'ATTENDU exit 0 :'; Get-Content -Raw (Join-Path $out 'sortie.json'); Get-Content -Raw (Join-Path $out 'sortie.err'); exit 1 }
@@ -220,7 +259,7 @@ jobs:
           if (-not (Test-Path (Join-Path $dest 'OBSIA\scripts\installer.py'))) { Write-Error 'OBSIA\scripts\installer.py manquant'; exit 1 }
           if (-not (Test-Path (Join-Path $dest 'PROJETS\OBSIA-UI\code\.git'))) { Write-Error 'PROJETS\OBSIA-UI\code\.git manquant'; exit 1 }
           if (Test-Path (Join-Path $dest '.amorcage.json')) { Write-Error '.amorcage.json devrait être supprimé après succès'; exit 1 }
-          py -3 amorcer.py $dest > (Join-Path $out 'relance.out') 2> (Join-Path $out 'relance.err')
+          py -3 amorcer.py $dest --sans-formulaire > (Join-Path $out 'relance.out') 2> (Join-Path $out 'relance.err')
           $code2 = $LASTEXITCODE
           Write-Host "relance (coffre existant) : exit=$code2"
           if ($code2 -ne 2) { Write-Error 'ATTENDU exit 2 (coffre existant) :'; Get-Content -Raw (Join-Path $out 'relance.err'); exit 1 }
@@ -240,7 +279,7 @@ jobs:
           Remove-Variable jeton
           $fichiers = 'sops\age\keys.txt','obsia\secrets.enc.yaml','obsia\obsia-ui.secrets.enc.yaml','obsia\.sops.yaml','obsia\obsia-ui.env' | ForEach-Object { Join-Path $cfg $_ }
           $avant = ($fichiers | ForEach-Object { (Get-FileHash $_).Hash }) -join ','
-          py -3 amorcer.py (Join-Path $out 'coffre bis') > $null 2> (Join-Path $out 'bis.err')
+          py -3 amorcer.py (Join-Path $out 'coffre bis') --sans-formulaire > $null 2> (Join-Path $out 'bis.err')
           if ($LASTEXITCODE -ne 0) { Write-Error "second amorçage : exit=$LASTEXITCODE"; Get-Content -Raw (Join-Path $out 'bis.err'); exit 1 }
           $apres = ($fichiers | ForEach-Object { (Get-FileHash $_).Hash }) -join ','
           if ($avant -ne $apres) { Write-Error 'un second amorçage a modifié la clé ou les secrets'; exit 1 }
@@ -379,7 +418,7 @@ jobs:
           Remove-Item -Recurse -Force $dest -ErrorAction SilentlyContinue
           # Retirer git du PATH (cas « git absent »)
           $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'Git' }) -join ';'
-          py -3 amorcer.py $dest > (Join-Path $out 'sortie2.json') 2> (Join-Path $out 'sortie2.err')
+          py -3 amorcer.py $dest --sans-formulaire > (Join-Path $out 'sortie2.json') 2> (Join-Path $out 'sortie2.err')
           $code = $LASTEXITCODE
           Write-Host "git absent : exit=$code"
           if ($code -ne 1) { Write-Error 'ATTENDU exit 1 (prérequis manquants) :'; Get-Content -Raw (Join-Path $out 'sortie2.err'); exit 1 }
