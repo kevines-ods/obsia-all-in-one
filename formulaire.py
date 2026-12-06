@@ -209,7 +209,7 @@ def _construire_page(sonde, action_form):
     ) % (_section_systeme(systeme), section_modules)
 
 
-def _construire_resultat(ok, message):
+def _construire_resultat(ok, message, note=""):
     """La page de résultat servie après un POST valide, tout en échappé."""
     titre = "Installation terminée." if ok else "Échec de l'installation."
     return (
@@ -223,10 +223,12 @@ def _construire_resultat(ok, message):
         '<main>\n'
         '<h1>%s</h1>\n'
         '<p>%s</p>\n'
+        '%s\n'
         '</main>\n'
         '</body>\n'
         '</html>\n'
-    ) % (html.escape(titre, quote=False), html.escape(message, quote=False))
+    ) % (html.escape(titre, quote=False), html.escape(message, quote=False),
+         '<p>%s</p>' % html.escape(note, quote=False) if note else '')
 
 
 class _Etat:
@@ -239,7 +241,7 @@ class _Etat:
         self.evenement = threading.Event()
 
 
-def _fabrique_handler(sonde, jeton, appliquer, etat, action_form):
+def _fabrique_handler(sonde, jeton, appliquer, etat, action_form, note=""):
     """Fabrique la classe de requête pour cette instance."""
 
     class FormulaireHandler(BaseHTTPRequestHandler):
@@ -248,6 +250,7 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form):
         _appliquer = staticmethod(appliquer)
         _etat = etat
         _action_form = action_form
+        _note = note
 
         @property
         def _modules_sonde(self):
@@ -389,7 +392,7 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form):
                 self._etat.resultat = (ok, message)
                 self._etat.evenement.set()
             self._reponse(200, "text/html; charset=utf-8",
-                          _construire_resultat(ok, message))
+                          _construire_resultat(ok, message, self._note))
             # Le serveur s'arrête de lui-même, depuis un autre thread :
             # appeler shutdown() depuis le thread du handler bloquerait.
             threading.Thread(target=arreter, args=(self.server,),
@@ -417,7 +420,7 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form):
     return FormulaireHandler
 
 
-def demarrer(sonde_json, appliquer):
+def demarrer(sonde_json, appliquer, note_lancement=""):
     """Démarrer le formulaire et renvoyer ``(url, serveur)``.
 
     ``sonde_json`` est la chaîne JSON de ``--sonder --json`` ; ``appliquer`` est
@@ -436,7 +439,7 @@ def demarrer(sonde_json, appliquer):
     etat = _Etat()
     serveur = ThreadingHTTPServer(("127.0.0.1", 0),
                                   _fabrique_handler(sonde, jeton, appliquer, etat,
-                                                    "/?t=%s" % jeton))
+                                                    "/?t=%s" % jeton, note_lancement))
     serveur._etat = etat
     port = serveur.server_address[1]
     thread = threading.Thread(target=serveur.serve_forever, name="formulaire",

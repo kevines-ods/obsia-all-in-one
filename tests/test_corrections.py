@@ -403,7 +403,7 @@ sys.exit(1)
         with mock.patch('amorcer.verifier_prequis', return_value=(True, "")):
             with contextlib.redirect_stdout(StringIO()) as stdout_capture:
                 with contextlib.redirect_stderr(StringIO()) as stderr_capture:
-                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                         result = amorcer_main()
         
         stdout_output = stdout_capture.getvalue().strip()
@@ -468,7 +468,7 @@ class TestM3MainComplet(unittest.TestCase):
             with mock.patch('amorcer.verifier_prequis', return_value=(True, "")):
                 with contextlib.redirect_stdout(StringIO()):
                     with contextlib.redirect_stderr(StringIO()):
-                        with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                        with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                             result = amorcer_main()
             # La destination existe déjà et est vide, donc validation passe
             # Mais création du dossier échoue car il existe déjà et est en lecture seule

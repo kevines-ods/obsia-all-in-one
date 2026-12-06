@@ -700,3 +700,27 @@ class ValidationMoteurEtCleTests(_BaseFormulaire):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoteLancementTests(_BaseFormulaire):
+    def test_page_resultat_porte_la_note_lancement(self):
+        appli = _Enregistreur()
+        url, serveur = formulaire.demarrer(
+            SONE_TEXTES, appli,
+            note_lancement="OBSIA-UI démarre dans le terminal.")
+        try:
+            code, corps = self._post(url, "module=obsia-ui")
+            self.assertEqual(code, 200)
+            self.assertIn("OBSIA-UI démarre dans le terminal.", corps)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_page_resultat_sans_note_par_defaut(self):
+        appli = _Enregistreur()
+        url, serveur = self._demarrer(SONE_TEXTES, appli)
+        try:
+            code, corps = self._post(url, "module=obsia-ui")
+            self.assertEqual(code, 200)
+            self.assertNotIn("terminal", corps)
+        finally:
+            formulaire.arreter(serveur)
