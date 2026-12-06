@@ -1081,24 +1081,35 @@ def main(argv: Optional[list] = None) -> int:
                 print(message, file=sys.stderr)
                 return code
         else:
-            url, serveur = formulaire.demarrer(
-                sonde_json,
-                lambda choix: appliquer_installation(destination, choix)[:2])
-            print(msg("choix_url", url), file=sys.stderr)
-            import contextlib
-            import webbrowser
-            # Pas de navigateur : l'URL est déjà sur stderr, l'échec est ignoré.
-            with contextlib.suppress(Exception):
-                webbrowser.open(url)
-            resultat = formulaire.attendre(serveur, 30 * 60)
+            url = None
+            serveur = None
+            code_choix = {"code": 10}
+
+            def appliquer(choix):
+                ok, message, code = appliquer_installation(destination, choix)
+                code_choix["code"] = code
+                return ok, message
+
+            try:
+                url, serveur = formulaire.demarrer(sonde_json, appliquer)
+                print(msg("choix_url", url), file=sys.stderr)
+                import contextlib
+                import webbrowser
+                # Pas de navigateur : l'URL est déjà sur stderr, l'échec est ignoré.
+                with contextlib.suppress(Exception):
+                    webbrowser.open(url)
+                resultat = formulaire.attendre(serveur, 30 * 60)
+            finally:
+                # Ctrl-C pendant demarrer/attendre : le serveur ne reste pas.
+                if serveur is not None:
+                    formulaire.arreter(serveur)
             if resultat is None:
-                formulaire.arreter(serveur)
                 print(msg("delai_formulaire"), file=sys.stderr)
                 return 9
             ok, message = resultat
             if not ok:
                 print(message, file=sys.stderr)
-                return 10
+                return code_choix["code"]
     except KeyboardInterrupt:
         print(msg("user_cancelled"), file=sys.stderr)
         return 130

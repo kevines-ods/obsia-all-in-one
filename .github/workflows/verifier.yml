@@ -202,6 +202,7 @@ jobs:
           # XDG_CONFIG_HOME neuf : obsia-ui.env y est créé, l'adresse du moteur doit y figurer.
           XDG_CONFIG_HOME="$CFG3" python3 amorcer.py "$DEST3" >"$OUT/form.json" 2>"$OUT/form.err" &
           AMO_PID=$!
+          trap 'kill $AMO_PID 2>/dev/null || true' EXIT
           # Attendre l'URL du formulaire sur stderr (60 s max).
           URL=""
           for i in $(seq 1 60); do

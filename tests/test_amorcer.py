@@ -726,6 +726,7 @@ class TestMainT24(unittest.TestCase):
              mock.patch("amorcer.formulaire.demarrer",
                         side_effect=lambda s, a: (capture.setdefault("appliquer", a), ("http://127.0.0.1:1/?t=x", serveur))[1]), \
              mock.patch("amorcer.formulaire.attendre", return_value=(True, "ok")), \
+             mock.patch("amorcer.formulaire.arreter"), \
              mock.patch("webbrowser.open", side_effect=Exception("non")):
             with contextlib.redirect_stdout(StringIO()), contextlib.redirect_stderr(f_err):
                 code = main_func(['amorcer.py'])
@@ -736,3 +737,69 @@ class TestMainT24(unittest.TestCase):
             ok, m, c = amorcer.appliquer_installation(self.dest, capture["appliquer"]({"modules": ["noyau"], "moteur_url": "", "cle": la_cle}) and {"modules": ["noyau"], "moteur_url": "", "cle": la_cle})
         self.assertEqual(mp.call_args.kwargs.get("cle") or mp.call_args.args[2] if len(mp.call_args.args) > 2 else mp.call_args.kwargs.get("cle"), la_cle)
         self.assertNotIn(la_cle, f_err.getvalue())
+
+
+class TestMainT24Correctifs(unittest.TestCase):
+    """Correctifs de relecture T2.4 : Ctrl-C, codes de sortie réels, arrêt du serveur."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="test_t24c_")
+        self.dest = Path(self.temp_dir) / "coffre"
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _run_form_mode(self, attendre_result=None, attendre_side_effect=None,
+                       install_ret=(True, "ok"), secrets_ret=(True, None)):
+        import amorcer
+        from amorcer import main as main_func
+        from io import StringIO
+        import contextlib
+        serveur = object()
+        f_err = StringIO()
+        patches = [
+            mock.patch("builtins.input", return_value=str(self.dest)),
+            mock.patch("amorcer.verifier_prequis", return_value=(True, "")),
+            mock.patch("amorcer.cloner_depot", return_value=(True, "cloné")),
+            mock.patch("amorcer.installer_outils", return_value=(True, None)),
+            mock.patch("amorcer.sonder_machine", return_value=(True, "ok", SONDE_T24)),
+            mock.patch("amorcer.installer_modules", return_value=install_ret),
+            mock.patch("amorcer.preparer_secrets", return_value=secrets_ret),
+            mock.patch("amorcer.formulaire.demarrer",
+                       side_effect=lambda s, a: (setattr(self, "_appliquer_capture", a),
+                                                 ("http://127.0.0.1:1/?t=x", serveur))[1]),
+            mock.patch("amorcer.formulaire.attendre",
+                       side_effect=attendre_side_effect, return_value=attendre_result),
+            mock.patch("amorcer.formulaire.arreter"),
+            mock.patch("webbrowser.open", side_effect=Exception("non")),
+        ]
+        mocks = [p.start() for p in patches]
+        self._mock_arret = mocks[-2]
+        try:
+            with contextlib.redirect_stdout(StringIO()), contextlib.redirect_stderr(f_err):
+                code = main_func(['amorcer.py'])
+        finally:
+            for p in patches:
+                p.stop()
+        return code, f_err.getvalue(), serveur
+
+    def test_ctrl_c_pendant_attendre_exit_130_serveur_arrete(self):
+        code, err, serveur = self._run_form_mode(
+            attendre_side_effect=KeyboardInterrupt())
+        self.assertEqual(code, 130)
+        self._mock_arret.assert_called_once_with(serveur)
+
+    def test_form_mode_echec_secrets_exit_8(self):
+        # attendre rejoue l'appeler réellement : le code 8 vient d'appinqer_installation.
+        code, err, _ = self._run_form_mode(
+            attendre_side_effect=lambda *a: self._appliquer_capture(
+                {"modules": ["noyau"], "moteur_url": "", "cle": ""}),
+            secrets_ret=(False, "ko secrets"))
+        self.assertEqual(code, 8, err)
+
+    def test_form_mode_echec_installer_exit_10(self):
+        code, err, _ = self._run_form_mode(
+            attendre_side_effect=lambda *a: self._appliquer_capture(
+                {"modules": ["noyau"], "moteur_url": "", "cle": ""}),
+            install_ret=(False, "ko install"))
+        self.assertEqual(code, 10, err)
