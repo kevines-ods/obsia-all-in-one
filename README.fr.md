@@ -1,6 +1,6 @@
 # OBSIA All In One
 
-**État : T2.4 — installation guidée : coffre, clones, sonde, formulaire web de choix des modules, installation, secrets.**
+**État : T2.5 — installation guidée : coffre, clones, sonde, formulaire web de choix des modules, installation, secrets, puis OBSIA-UI démarre automatiquement.**
 
 [English](README.md) | **Français**
 
@@ -44,7 +44,12 @@ usage.
 Pour la CI et les scripts, `python3 amorcer.py DEST --sans-formulaire` saute
 le formulaire et installe les modules par défaut de la sonde (détectés plus
 essentiels). Codes de sortie : 9 = délai du formulaire dépassé (30 min),
-10 = échec de l'installation des modules.
+10 = échec de l'installation des modules, 11 = lanceur OBSIA-UI introuvable
+(l'installation elle-même est terminée).
+
+À la fin d'une installation réussie, OBSIA-UI démarre au premier plan (sa
+sortie va sur stderr ; le code de sortie de l'amorceur devient celui du
+lanceur). `--sans-lancement` saute ce lancement et n'affiche que la commande.
 
 Sous Windows, les sous-agents sont refusés : l'installation se complète sans
 eux.

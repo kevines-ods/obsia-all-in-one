@@ -55,7 +55,7 @@ class TestRepriseParTemoin(unittest.TestCase):
                         
                         mock_clone.side_effect = clone_side_effect
                         
-                        with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                        with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                             result = amorcer_main()
             
             self.assertEqual(result, 0)
@@ -90,7 +90,7 @@ class TestRepriseParTemoin(unittest.TestCase):
                         
                         mock_clone.side_effect = clone_side_effect
                         
-                        with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                        with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                             result = amorcer_main()
             
             self.assertEqual(result, 0)
@@ -204,7 +204,7 @@ sys.exit(1)
                         (True, "OBSIA-UI cloné"),  # OBSIA ne devrait PAS être appelé
                     ]
                     
-                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                         result = amorcer_main()
         
         self.assertEqual(result, 0)
@@ -235,7 +235,7 @@ class TestCtrlC(unittest.TestCase):
                     # Simuler KeyboardInterrupt dans le premier clone
                     mock_clone.side_effect = KeyboardInterrupt("Ctrl-C")
                     
-                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                         with contextlib.redirect_stderr(StringIO()):
                             result = amorcer_main()
         
@@ -394,7 +394,7 @@ class TestN3M3(unittest.TestCase):
                 with mock.patch.object(Path, 'mkdir') as mock_mkdir:
                     mock_mkdir.side_effect = OSError("Permission denied")
                     
-                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                         result = amorcer_main()
         
         self.assertEqual(result, 3, "mkdir échoué doit donner exit 3")
@@ -410,7 +410,7 @@ class TestN3M3(unittest.TestCase):
                 with mock.patch("amorcer.cloner_depot") as mock_clone:
                     mock_clone.return_value = (False, "Échec clone OBSIA")
                     
-                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                         result = amorcer_main()
         
         self.assertEqual(result, 4, "clone OBSIA échoué doit donner exit 4")
@@ -429,7 +429,7 @@ class TestN3M3(unittest.TestCase):
                         (False, "Échec clone OBSIA-UI"),  # OBSIA-UI échoué
                     ]
                     
-                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                         result = amorcer_main()
         
         self.assertEqual(result, 5, "clone OBSIA-UI échoué doit donner exit 5")
@@ -450,7 +450,7 @@ class TestN3M3(unittest.TestCase):
                         ]
                         mock_sonde.return_value = (False, "Échec sonde", None)
                         
-                        with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                        with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                             result = amorcer_main()
         
         self.assertEqual(result, 6, "sonde échouée doit donner exit 6")
@@ -466,7 +466,7 @@ class TestN3M3(unittest.TestCase):
                 with mock.patch("amorcer.cloner_depot") as mock_clone:
                     mock_clone.side_effect = KeyboardInterrupt("Ctrl-C")
                     
-                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                         with contextlib.redirect_stderr(StringIO()):
                             result = amorcer_main()
         
@@ -496,7 +496,7 @@ class TestN3M3(unittest.TestCase):
                     mock_clone.side_effect = clone_side_effect
                     mock_sonde.return_value = (True, "", '{"test": "ok"}')
                     
-                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                         result = amorcer_main()
         
         self.assertEqual(result, 5, "Première tentative doit échouer avec exit 5")
@@ -526,7 +526,7 @@ class TestN3M3(unittest.TestCase):
                     mock_clone2.side_effect = clone_side_effect2
                     mock_sonde2.return_value = (True, "", '{"test": "ok"}')
                     
-                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire']):
+                    with mock.patch('amorcer.installer_modules', return_value=(True, 'ok')), mock.patch.object(sys, 'argv', ['amorcer.py', str(dest), '--sans-formulaire', '--sans-lancement']):
                         result2 = amorcer_main()
         
         self.assertEqual(result2, 0, "Deuxième tentative doit réussir")

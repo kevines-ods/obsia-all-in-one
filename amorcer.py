@@ -155,6 +155,12 @@ MSG = {
                    "Modules installed into the vault."),
     "lancer_ui": ("Pour lancer OBSIA-UI : python3 {} (Windows : py -3 lancer.py)",
                   "To start OBSIA-UI: python3 {} (Windows: py -3 lancer.py)"),
+    "ui_demarre": ("OBSIA-UI démarre — Ctrl-C pour l'arrêter ; relancer plus tard : python3 {}",
+                   "OBSIA-UI starting — Ctrl-C to stop it; relaunch later: python3 {}"),
+    "lanceur_absent": ("Lanceur OBSIA-UI introuvable : {} — installation terminée, lancez-le à la main.",
+                       "OBSIA-UI launcher not found: {} — installation complete, start it manually."),
+    "ui_demarre_note": ("OBSIA-UI va démarrer dans ce terminal — Ctrl-C pour l'arrêter.",
+                        "OBSIA-UI will start in this terminal — Ctrl-C to stop it."),
     "outils_plateforme": ("Plateforme non supportée pour l'installation des outils : {}",
                           "Platform not supported for tool installation: {}"),
 }
@@ -164,7 +170,7 @@ MSG = {
 MSG_INFO = {"help", "prequis_ok", "destination_ok", "clone_ok", "clonage",
             "clonage_ok", "sonde_start", "sonde_ok", "temporaire_nettoye",
             "outil_installe", "outil_deja_present",
-            "choix_url", "choix_sans_formulaire", "install_ok", "lancer_ui",
+            "choix_url", "choix_sans_formulaire", "install_ok", "lancer_ui", "ui_demarre",
             "aide_git_windows", "aide_git_linux",
             "aide_python_windows", "aide_python_linux"}
 
@@ -912,6 +918,7 @@ def main(argv: Optional[list] = None) -> int:
         exit 8: échec de préparation des secrets (clé age, sops)
         exit 9: délai d'attente du formulaire dépassé (30 min)
         exit 10: échec de l'installation des modules choisis
+        exit 11: lanceur OBSIA-UI introuvable (installation déjà faite)
         exit 130: interruption utilisateur (Ctrl-C)
     """
     if argv is None:
@@ -934,6 +941,13 @@ def main(argv: Optional[list] = None) -> int:
         help="FR: Sans formulaire web — installe les modules par défaut de la sonde "
              "(CI, scripts). EN: No web form — install the probe's default modules "
              "(CI, scripts).",
+    )
+    parser.add_argument(
+        "--sans-lancement",
+        action="store_true",
+        help="FR: Ne lance pas OBSIA-UI à la fin — affiche seulement la commande "
+             "(CI, scripts). EN: Do not start OBSIA-UI at the end — only print the "
+             "command (CI, scripts).",
     )
     
     try:
@@ -1090,8 +1104,11 @@ def main(argv: Optional[list] = None) -> int:
                 code_choix["code"] = code
                 return ok, message
 
+            note = (msg("lancer_ui", destination / "PROJETS" / "OBSIA-UI" / "code" / "lancer.py")
+                    if args.sans_lancement else msg("ui_demarre_note"))
             try:
-                url, serveur = formulaire.demarrer(sonde_json, appliquer)
+                url, serveur = formulaire.demarrer(sonde_json, appliquer,
+                                                    note_lancement=note)
                 print(msg("choix_url", url), file=sys.stderr)
                 import contextlib
                 import webbrowser
@@ -1123,11 +1140,25 @@ def main(argv: Optional[list] = None) -> int:
     # Supprimer le témoin à la fin d'un succès complet
     _supprimer_temoin(destination)
 
-    # Comment lancer OBSIA-UI (dépôt cloné : lancer.py à la racine du code).
-    print(msg("lancer_ui", destination / "PROJETS" / "OBSIA-UI" / "code" / "lancer.py"),
-          file=sys.stderr)
-
-    return 0
+    # T2.5 — lancer OBSIA-UI au premier plan (dépôt cloné : lancer.py à la
+    # racine du code). stdout du lanceur -> stderr : stdout reste la ligne JSON.
+    lancer_py = destination / "PROJETS" / "OBSIA-UI" / "code" / "lancer.py"
+    if args.sans_lancement:
+        print(msg("lancer_ui", lancer_py), file=sys.stderr)
+        return 0
+    if not lancer_py.is_file():
+        # Installation déjà faite : on ne la casse pas, on dit comment lancer.
+        print(msg("lanceur_absent", lancer_py), file=sys.stderr)
+        print(msg("lancer_ui", lancer_py), file=sys.stderr)
+        return 11
+    print(msg("ui_demarre", lancer_py), file=sys.stderr)
+    try:
+        result = subprocess.run([sys.executable, str(lancer_py)],
+                                cwd=str(lancer_py.parent), stdout=sys.stderr)
+    except KeyboardInterrupt:
+        print(msg("user_cancelled"), file=sys.stderr)
+        return 130
+    return result.returncode
 
 
 if __name__ == "__main__":

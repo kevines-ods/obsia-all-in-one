@@ -1,6 +1,6 @@
 # OBSIA All In One
 
-**Status: T2.4 — guided install: vault, clones, machine probe, web form to choose modules, install, secrets.**
+**Status: T2.5 — guided install: vault, clones, machine probe, web form to choose modules, install, secrets, then OBSIA-UI starts automatically.**
 
 [Français](README.fr.md) | **English**
 
@@ -42,7 +42,12 @@ to be thrown away after use.
 
 For CI and scripts, `python3 amorcer.py DEST --sans-formulaire` skips the form
 and installs the probe's default modules (detected ones plus the essential
-ones). Exit codes: 9 = form timeout (30 min), 10 = module install failed.
+ones). Exit codes: 9 = form timeout (30 min), 10 = module install failed,
+11 = OBSIA-UI launcher not found (the install itself is complete).
+
+At the end of a successful install, OBSIA-UI starts in the foreground (its
+output goes to stderr; the amorçeur's exit code becomes the launcher's).
+`--sans-lancement` skips that and only prints the command.
 
 On Windows, the subagents are refused: the installation completes without
 them.
