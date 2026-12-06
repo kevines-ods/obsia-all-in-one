@@ -13,6 +13,7 @@ import garde_environnement  # noqa: E402,F401
 # Le module racine formulaire vit au parent de tests/ : l'ajouter au path.
 _sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
 
+import http.client
 import html
 import json
 import re
@@ -87,6 +88,31 @@ class _BaseFormulaire(unittest.TestCase):
         self.assertIsNotNone(m, "pas de <input> dans le bloc")
         return m.group(0)
 
+    def _requete_host(self, url, host_envoye, method="GET", corps=None):
+        """Une requête brute vers 127.0.0.1, avec l'en-tête Host imposé.
+
+        Seule façon de simuler un rebinding DNS : le trafic part bien vers
+        l'adresse de ``url`` (boucle locale), mais l'en-tête Host est celui
+        d'un autre domaine. Renvoie ``(code, corps_en_utf8, en_tetes)``.
+        """
+        u = urllib.parse.urlparse(url)
+        cible = (u.path if u.path else "/") + (("?" + u.query) if u.query else "")
+        conn = http.client.HTTPConnection(u.hostname, u.port, timeout=5)
+        try:
+            # skip_host=True : pas d'Host auto-injecté par http.client, sinon
+            # l'en-tête imposé (celui d'un autre domaine) n'arriverait pas.
+            conn.putrequest(method, cible, skip_host=True)
+            conn.putheader("Host", host_envoye)
+            if corps is not None:
+                conn.putheader("Content-Length", str(len(corps)))
+            conn.endheaders()
+            if corps is not None:
+                conn.send(corps)
+            reponse = conn.getresponse()
+            return reponse.status, reponse.read().decode("utf-8"), dict(reponse.headers)
+        finally:
+            conn.close()
+
 
 class AccesReseauTests(_BaseFormulaire):
     def test_403_sans_jeton(self):
@@ -152,6 +178,61 @@ class AccesReseauTests(_BaseFormulaire):
         with self.assertRaises(urllib.error.URLError):
             urllib.request.urlopen(url, timeout=3)
 
+    def test_403_host_etranger(self):
+        # Anti DNS rebinding : un Host autre que 127.0.0.1:<port> ou
+        # localhost:<port> est refusé, même si le trafic part bien de 127.0.0.1.
+        url, serveur = formulaire.demarrer(SONE)
+        try:
+            code, _corps, _h = self._requete_host(url, "evil.example")
+            self.assertEqual(code, 403)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_403_host_autre_port(self):
+        # Même en boucle, un port déclaré dans le Host qui ne correspond pas → 403.
+        url, serveur = formulaire.demarrer(SONE)
+        try:
+            u = urllib.parse.urlparse(url)
+            code, _corps, _h = self._requete_host(url, "127.0.0.1:%d" % (u.port + 1))
+            self.assertEqual(code, 403)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_200_host_localhost(self):
+        # localhost:<port> est admis, en plus de 127.0.0.1:<port>.
+        url, serveur = formulaire.demarrer(SONE)
+        try:
+            u = urllib.parse.urlparse(url)
+            code, corps, _h = self._requete_host(url, "localhost:%d" % u.port)
+            self.assertEqual(code, 200)
+            self.assertIn('data-nom="obsia"', corps)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_413_corps_trop_volumineux(self):
+        # Plus de 64 Kio de charge utile → 413, sans lire le corps.
+        url, serveur = formulaire.demarrer(SONE)
+        try:
+            u = urllib.parse.urlparse(url)
+            base = "%s://%s/" % (u.scheme, u.netloc)
+            code, _corps = self._requete(base, method="POST", corps=b"x" * (65 * 1024))
+            self.assertEqual(code, 413)
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_413_limite_exacte(self):
+        # 64 Kio pile → pas 413 (lecture seule : 405) ; juste au-dessus → 413.
+        url, serveur = formulaire.demarrer(SONE)
+        try:
+            u = urllib.parse.urlparse(url)
+            base = "%s://%s/" % (u.scheme, u.netloc)
+            code_limite, _ = self._requete(base, method="POST", corps=b"x" * (64 * 1024))
+            self.assertEqual(code_limite, 405)
+            code_audela, _ = self._requete(base, method="POST", corps=b"x" * (64 * 1024 + 1))
+            self.assertEqual(code_audela, 413)
+        finally:
+            formulaire.arreter(serveur)
+
 
 class ContenuHtmlTests(_BaseFormulaire):
     def test_case_non_cochee_si_verdict_absent(self):
@@ -195,6 +276,63 @@ class AucunEcritureTests(_BaseFormulaire):
         nouveaux = apres - avant
         self.assertEqual(nouveaux, set(),
                          "le formulaire a écrit sur disque : %s" % nouveaux)
+
+
+#: La valeur attendue de l'en-tête Content-Security-Policy, posé sur toute réponse.
+_CSP_ATTENDU = ("default-src 'none'; style-src 'unsafe-inline'; "
+                "form-action 'self'; frame-ancestors 'none'")
+
+
+class EnTetesSecuriteTests(_BaseFormulaire):
+    def test_en_tetes_sur_la_page_200(self):
+        url, serveur = formulaire.demarrer(SONE)
+        try:
+            req = urllib.request.Request(url, method="GET")
+            with urllib.request.urlopen(req, timeout=5) as r:
+                # HTTPResponse : les en-têtes vivent sur .headers (Message).
+                entetes = r.headers
+                self.assertEqual(entetes.get("Content-Security-Policy"), _CSP_ATTENDU)
+                self.assertEqual(entetes.get("X-Frame-Options"), "DENY")
+                self.assertEqual(entetes.get("Referrer-Policy"), "no-referrer")
+                self.assertEqual(entetes.get("Cache-Control"), "no-store")
+                self.assertEqual(entetes.get("X-Content-Type-Options"), "nosniff")
+        finally:
+            formulaire.arreter(serveur)
+
+    def test_en_tetes_sur_refus_403(self):
+        # Les en-têtes de sécurité sont posés sur TOUTES les réponses, pas
+        # seulement sur la page 200 : un refus (403) les porte aussi.
+        url, serveur = formulaire.demarrer(SONE)
+        try:
+            u = urllib.parse.urlparse(url)
+            sans = "%s://%s/" % (u.scheme, u.netloc)
+            req = urllib.request.Request(sans, method="GET")
+            try:
+                urllib.request.urlopen(req, timeout=5)
+                self.fail("attendu 403")
+            except urllib.error.HTTPError as e:
+                self.assertEqual(e.code, 403)
+                self.assertEqual(e.headers.get("Content-Security-Policy"), _CSP_ATTENDU)
+                self.assertEqual(e.headers.get("X-Frame-Options"), "DENY")
+                self.assertEqual(e.headers.get("Referrer-Policy"), "no-referrer")
+                self.assertEqual(e.headers.get("Cache-Control"), "no-store")
+                self.assertEqual(e.headers.get("X-Content-Type-Options"), "nosniff")
+        finally:
+            formulaire.arreter(serveur)
+
+
+class DocumentationTests(_BaseFormulaire):
+    def test_jeton_valable_pendant_la_vie_du_serveur(self):
+        """Le jeton reste valable pour toute la vie du serveur (rechargement inclus).
+
+        Les docstrings ne doivent plus promettre un jeton « à usage unique ».
+        """
+        for doc in (formulaire.__doc__, formulaire.demarrer.__doc__):
+            self.assertIsNotNone(doc)
+            self.assertNotIn("usage unique", doc)
+            self.assertNotIn("one-time", doc)
+        self.assertIn("vie du serveur", formulaire.__doc__)
+        self.assertIn("vie du serveur", formulaire.demarrer.__doc__)
 
 
 if __name__ == "__main__":
