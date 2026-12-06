@@ -55,42 +55,122 @@ _EN_TETES_SECURITE = (
     ("X-Content-Type-Options", "nosniff"),
 )
 
-#: L'état d'une sonde, mêmes libellés FR que l'installeur (``etat_sonde``).
-#: Les clés ``True``/``False``/``None`` correspondent aux verdicts du JSON.
-_ETATS = {True: "détecté", False: "absent", None: "indécidable"}
+#: L'état d'une sonde, libellés FR et EN (mêmes libellés que l'installeur côté
+#: FR, ``etat_sonde``). Les clés ``True``/``False``/``None`` correspondent aux
+#: verdicts du JSON.
+_ETATS = {True: {"fr": "détecté", "en": "detected"},
+          False: {"fr": "absent", "en": "not found"},
+          None: {"fr": "indécidable", "en": "undetermined"}}
 
-#: Les libellés FR de la machine, dans l'ordre de l'installeur ; mêmes clés que
-#: le dictionnaire ``systeme`` du JSON de sonde.
+#: Les libellés de la machine, dans l'ordre de l'installeur, FR et EN ; mêmes
+#: clés que le dictionnaire ``systeme`` du JSON de sonde.
 _SYSTEME = (
-    ("nom_distribution", "Distribution"),
-    ("gestionnaire_paquets", "Gestionnaire de paquets"),
-    ("conteneurs", "Conteneurs"),
-    ("init", "Init"),
-    ("coffre_parent", "Coffre parent"),
+    ("nom_distribution", {"fr": "Distribution", "en": "Distribution"}),
+    ("gestionnaire_paquets", {"fr": "Gestionnaire de paquets", "en": "Package manager"}),
+    ("conteneurs", {"fr": "Conteneurs", "en": "Containers"}),
+    ("init", {"fr": "Init", "en": "Init"}),
+    ("coffre_parent", {"fr": "Coffre parent", "en": "Parent vault"}),
 )
 
+#: Libellés propres au formulaire, FR et EN (aucune dépendance).
+_LIBELLES = {
+    "fr": {
+        "titre": "Installation d'OBSIA",
+        "machine": "Machine",
+        "modules": "Modules",
+        "moteur_legend": "Moteur de modèles (facultatif)",
+        "moteur_label": "Adresse du moteur (compatible OpenAI)",
+        "cle_label": "Clé d'API (facultative)",
+        "bouton": "Installer",
+        "requiert": "requiert : ",
+        "ok": "Installation terminée.",
+        "ko": "Échec de l'installation.",
+        "acces_refuse": "Accès refusé.",
+        "corps_trop_volumineux": "Corps trop volumineux.",
+        "methode_non_autorisee": "Méthode non autorisée.",
+        "requete_invalide": "Requête invalide.",
+        "deja_demandee": "Installation déjà demandée.",
+    },
+    "en": {
+        "titre": "OBSIA installation",
+        "machine": "Machine",
+        "modules": "Modules",
+        "moteur_legend": "Model engine (optional)",
+        "moteur_label": "Engine address (OpenAI-compatible)",
+        "cle_label": "API key (optional)",
+        "bouton": "Install",
+        "requiert": "requires: ",
+        "ok": "Installation complete.",
+        "ko": "Installation failed.",
+        "acces_refuse": "Access denied.",
+        "corps_trop_volumineux": "Body too large.",
+        "methode_non_autorisee": "Method not allowed.",
+        "requete_invalide": "Invalid request.",
+        "deja_demandee": "Installation already requested.",
+    },
+}
 
-def _textes_fr(m):
-    """``(description, question)`` FR d'un module, toujours deux chaînes.
+
+def _choisir_langue(en_tete):
+    """La langue de la page : « fr » si la première langue préférée de
+    l'en-tête ``Accept-Language`` commence par « fr », sinon « en ».
+
+    Parseur tolérant, sans dépendance : poids q triés au mieux, en-tête absent
+    ou malformé -> « en ». Aucun état : la langue se décide à chaque requête.
+    """
+    if not en_tete or not isinstance(en_tete, str):
+        return "en"
+    entrees = []
+    for morceau in en_tete.split(","):
+        morceau = morceau.strip()
+        if not morceau:
+            continue
+        langue, _, params = morceau.partition(";")
+        q = 1.0
+        for param in params.split(";"):
+            param = param.strip()
+            if param.startswith("q="):
+                try:
+                    q = float(param[2:])
+                except ValueError:
+                    q = 0.0
+        entrees.append((q, langue.strip().lower()))
+    if not entrees:
+        return "en"
+    entrees.sort(key=lambda e: e[0], reverse=True)
+    premiere = entrees[0][1]
+    return "fr" if premiere.startswith("fr") else "en"
+
+
+def _textes_langue(m, langue):
+    """``(description, question)`` d'un module dans la langue choisie, repli
+    sur l'autre langue, toujours deux chaînes.
 
     Toute clé absente ou valeur non-str devient "" : jamais d'exception, le
-    repli se fait côté affichage.
+    repli se fait côté affichage (puis sur le nom du module).
     """
     textes = m.get("textes") if isinstance(m, dict) else None
-    fr = textes.get("fr") if isinstance(textes, dict) else None
-    if not isinstance(fr, dict):
-        fr = {}
-    description = fr.get("description")
-    question = fr.get("question")
-    return (description if isinstance(description, str) else "",
-            question if isinstance(question, str) else "")
+    if not isinstance(textes, dict):
+        textes = {}
+    autre = "en" if langue == "fr" else "fr"
+    fr = textes.get(langue) if isinstance(textes.get(langue), dict) else {}
+    repli = textes.get(autre) if isinstance(textes.get(autre), dict) else {}
+
+    def _champ(cle):
+        for source in (fr, repli):
+            valeur = source.get(cle)
+            if isinstance(valeur, str) and valeur:
+                return valeur
+        return ""
+
+    return (_champ("description"), _champ("question"))
 
 
-def _ligne_module(index, m):
+def _ligne_module(index, m, langue, lib):
     """La ligne HTML d'un module, tout en échappé.
 
-    Le titre est la question FR, sinon la description, sinon le nom ; la
-    description est reprise en sous-texte si elle n'est pas déjà le titre.
+    Le titre est la question dans la langue choisie (repli autre langue, puis
+    nom), la description en sous-texte si elle n'est pas déjà le titre.
     Un module ``essentiel`` est affiché fixe : coché et non modifiable. Un
     autre module est coché sauf si la sonde est « absent » (verdict faux).
     """
@@ -98,7 +178,7 @@ def _ligne_module(index, m):
     essentiel = bool(m.get("essentiel"))
     verdict = m.get("verdict")
     requiert = m.get("requiert") or []
-    description, question = _textes_fr(m)
+    description, question = _textes_langue(m, langue)
 
     nom_e = html.escape(nom, quote=True)
     titre = question or description or nom
@@ -108,7 +188,7 @@ def _ligne_module(index, m):
         sous_texte = ' <span class="description">%s</span>' % html.escape(description, quote=False)
 
     cochee = essentiel or (verdict is not False)
-    etat = _ETATS.get(verdict, "indécidable")
+    etat = _ETATS.get(verdict, _ETATS[None])[langue]
 
     attributes = 'type="checkbox" name="module" value="%s" id="mod-%d"' % (nom_e, index)
     if cochee:
@@ -118,8 +198,9 @@ def _ligne_module(index, m):
 
     detail = '<span class="etat"> · %s</span>' % html.escape(etat, quote=False)
     if requiert:
-        detail += (' <span class="requiert"> · requiert : %s</span>'
-                   % html.escape(", ".join(str(r) for r in requiert), quote=False))
+        detail += (' <span class="requiert"> · %s%s</span>'
+                   % (lib["requiert"],
+                      html.escape(", ".join(str(r) for r in requiert), quote=False)))
 
     classe = "module essentiel" if essentiel else "module"
     return ('<li class="%s" data-nom="%s">'
@@ -128,7 +209,7 @@ def _ligne_module(index, m):
             '</li>' % (classe, nom_e, attributes, index, titre_e, sous_texte, detail))
 
 
-def _section_systeme(systeme):
+def _section_systeme(systeme, langue, lib):
     """Le bloc « Machine » : les lignes présentes, échappées, ou vide."""
     lignes = []
     for cle, libelle in _SYSTEME:
@@ -136,12 +217,13 @@ def _section_systeme(systeme):
         if valeur in (None, ""):
             continue
         lignes.append('<dt>%s</dt><dd>%s</dd>'
-                      % (html.escape(libelle, quote=False),
+                      % (html.escape(libelle[langue], quote=False),
                          html.escape(str(valeur), quote=False)))
     if not lignes:
         return ""
-    return ('<section aria-label="machine"><h2>Machine</h2>'
-            '<dl>%s</dl></section>' % "\n".join(lignes))
+    return ('<section aria-label="machine"><h2>%s</h2>'
+            '<dl>%s</dl></section>' % (html.escape(lib["machine"], quote=False),
+                                       "\n".join(lignes)))
 
 
 def _a_controle(texte):
@@ -164,8 +246,9 @@ def _cle_valide(valeur):
     return len(valeur) <= 4096 and not _a_controle(valeur)
 
 
-def _construire_page(sonde, action_form):
-    """La page HTML complète du formulaire, tout en échappé."""
+def _construire_page(sonde, action_form, langue):
+    """La page HTML complète du formulaire, tout en échappé, dans la langue."""
+    lib = _LIBELLES[langue]
     modules = sonde.get("modules")
     if not isinstance(modules, list):
         modules = []
@@ -173,51 +256,59 @@ def _construire_page(sonde, action_form):
     if not isinstance(systeme, dict):
         systeme = {}
 
-    corps_modules = "\n".join(_ligne_module(i, m) for i, m in enumerate(modules))
+    corps_modules = "\n".join(_ligne_module(i, m, langue, lib)
+                               for i, m in enumerate(modules))
     action_e = html.escape(action_form, quote=True)
     champs_moteur = (
-        '<fieldset><legend>Moteur de modèles (facultatif)</legend>'
-        '<p><label for="moteur_url">Adresse du moteur (compatible OpenAI)</label><br>'
+        '<fieldset><legend>%s</legend>'
+        '<p><label for="moteur_url">%s</label><br>'
         '<input type="url" name="moteur_url" id="moteur_url" '
         'placeholder="http://127.0.0.1:8090/v1" size="48"></p>'
-        '<p><label for="cle">Clé d\'API (facultative)</label><br>'
+        '<p><label for="cle">%s</label><br>'
         '<input type="password" name="cle" id="cle" autocomplete="off" size="48"></p>'
-        '</fieldset>')
+        '</fieldset>' % (html.escape(lib["moteur_legend"], quote=False),
+                          html.escape(lib["moteur_label"], quote=False),
+                          html.escape(lib["cle_label"], quote=False)))
     section_modules = (
-        '<section aria-label="modules"><h2>Modules</h2>'
+        '<section aria-label="modules"><h2>%s</h2>'
         '<form method="post" action="%s">'
         '<ul>%s</ul>'
         '%s'
-        '<p><button type="submit">Installer</button></p>'
-        '</form></section>' % (action_e, corps_modules, champs_moteur))
+        '<p><button type="submit">%s</button></p>'
+        '</form></section>' % (html.escape(lib["modules"], quote=False), action_e,
+                               corps_modules, champs_moteur,
+                               html.escape(lib["bouton"], quote=False)))
 
     return (
         '<!DOCTYPE html>\n'
-        '<html lang="fr">\n'
+        '<html lang="%s">\n'
         '<head>\n'
         '<meta charset="utf-8">\n'
-        '<title>Installation d\'OBSIA</title>\n'
+        '<title>%s</title>\n'
         '</head>\n'
         '<body>\n'
         '<main>\n'
-        '<h1>Installation d\'OBSIA</h1>\n'
+        '<h1>%s</h1>\n'
         '%s\n'
         '%s\n'
         '</main>\n'
         '</body>\n'
         '</html>\n'
-    ) % (_section_systeme(systeme), section_modules)
+    ) % (langue, html.escape(lib["titre"], quote=False),
+         html.escape(lib["titre"], quote=False),
+         _section_systeme(systeme, langue, lib), section_modules)
 
 
-def _construire_resultat(ok, message, note=""):
+def _construire_resultat(ok, message, langue, note=""):
     """La page de résultat servie après un POST valide, tout en échappé."""
-    titre = "Installation terminée." if ok else "Échec de l'installation."
+    lib = _LIBELLES[langue]
+    titre = lib["ok"] if ok else lib["ko"]
     return (
         '<!DOCTYPE html>\n'
-        '<html lang="fr">\n'
+        '<html lang="%s">\n'
         '<head>\n'
         '<meta charset="utf-8">\n'
-        '<title>Installation d\'OBSIA</title>\n'
+        '<title>%s</title>\n'
         '</head>\n'
         '<body>\n'
         '<main>\n'
@@ -227,7 +318,8 @@ def _construire_resultat(ok, message, note=""):
         '</main>\n'
         '</body>\n'
         '</html>\n'
-    ) % (html.escape(titre, quote=False), html.escape(message, quote=False),
+    ) % (langue, html.escape(lib["titre"], quote=False),
+         html.escape(titre, quote=False), html.escape(message, quote=False),
          '<p>%s</p>' % html.escape(note, quote=False) if note else '')
 
 
@@ -257,6 +349,10 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form, note=""):
             """Les modules de la sonde sous forme de liste (ou liste vide)."""
             modules = self._sonde.get("modules")
             return modules if isinstance(modules, list) else []
+
+        def _langue(self):
+            """La langue de CETTE requête, d'après Accept-Language (jamais mémorisée)."""
+            return _choisir_langue(self.headers.get("Accept-Language"))
 
         def _jeton_de_la_requete(self):
             """Le paramètre ``t`` de la requête, ou ``None`` s'il est absent."""
@@ -322,8 +418,9 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form, note=""):
             if not self._verifie_acces():
                 self._reponse(403, "text/plain; charset=utf-8", "Accès refusé.")
                 return
+            langue = self._langue()
             self._reponse(200, "text/html; charset=utf-8",
-                          _construire_page(self._sonde, self._action_form))
+                          _construire_page(self._sonde, self._action_form, langue))
 
         def _lire_corps(self):
             """Lit le corps borné, ou renvoie le code d'erreur (413)."""
@@ -362,24 +459,25 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form, note=""):
             return {"modules": liste, "moteur_url": moteur_url, "cle": cle}
 
         def do_POST(self):
+            langue = self._langue()
+            lib = _LIBELLES[langue]
             if not self._host_autorise():
-                self._reponse(403, "text/plain; charset=utf-8", "Accès refusé.")
+                self._reponse(403, "text/plain; charset=utf-8", lib["acces_refuse"])
                 return
             corps = self._lire_corps()
             if corps == 413:
-                self._reponse(413, "text/plain; charset=utf-8", "Corps trop volumineux.")
+                self._reponse(413, "text/plain; charset=utf-8", lib["corps_trop_volumineux"])
                 return
             if not self._verifie_acces():
-                self._reponse(403, "text/plain; charset=utf-8", "Accès refusé.")
+                self._reponse(403, "text/plain; charset=utf-8", lib["acces_refuse"])
                 return
             choix = self._liste_modules_validee(corps)
             if choix is None:
-                self._reponse(400, "text/plain; charset=utf-8", "Requête invalide.")
+                self._reponse(400, "text/plain; charset=utf-8", lib["requete_invalide"])
                 return
             with self._etat.verrou:
                 if self._etat.termine:
-                    self._reponse(409, "text/plain; charset=utf-8",
-                                  "Installation déjà demandée.")
+                    self._reponse(409, "text/plain; charset=utf-8", lib["deja_demandee"])
                     return
                 self._etat.termine = True
             try:
@@ -392,7 +490,7 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form, note=""):
                 self._etat.resultat = (ok, message)
                 self._etat.evenement.set()
             self._reponse(200, "text/html; charset=utf-8",
-                          _construire_resultat(ok, message, self._note))
+                          _construire_resultat(ok, message, langue, self._note))
             # Le serveur s'arrête de lui-même, depuis un autre thread :
             # appeler shutdown() depuis le thread du handler bloquerait.
             threading.Thread(target=arreter, args=(self.server,),
@@ -400,14 +498,15 @@ def _fabrique_handler(sonde, jeton, appliquer, etat, action_form, note=""):
 
         def _methode_non_autorisee(self):
             """PUT/DELETE/PATCH restent refusés (405)."""
+            lib = _LIBELLES[self._langue()]
             if not self._host_autorise():
-                self._reponse(403, "text/plain; charset=utf-8", "Accès refusé.")
+                self._reponse(403, "text/plain; charset=utf-8", lib["acces_refuse"])
                 return
             code = self._draine()
             if code == 413:
-                self._reponse(413, "text/plain; charset=utf-8", "Corps trop volumineux.")
+                self._reponse(413, "text/plain; charset=utf-8", lib["corps_trop_volumineux"])
                 return
-            self._reponse(405, "text/plain; charset=utf-8", "Méthode non autorisée.")
+            self._reponse(405, "text/plain; charset=utf-8", lib["methode_non_autorisee"])
 
         do_PUT = _methode_non_autorisee
         do_DELETE = _methode_non_autorisee
